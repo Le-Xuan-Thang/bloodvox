@@ -1,0 +1,65 @@
+/// Keeps live text calm. The engine changes its mind about commas, capitals and numbers many times
+/// before a sentence is settled, and each change far back would delete and retype all that follows.
+namespace bloodvox.steady
+
+/// A change that deletes at most this many characters is shown at once.
+const NEAR: u64 = 16
+/// How many looks (100 ms each) a change further back must last.
+const PATIENCE: u64 = 10
+
+pub struct Steady { priv shown: str = "", priv held: u64 = 0 }
+pub fn Steady.new() -> Steady { Steady {} }
+
+/// What to show for `text`, whose first part `sure` is settled.
+pub fn Steady.next(mut s: Steady, sure: str, text: str) -> str {
+    let calm = keep_marks(s.shown, sure, text)
+    let e = bloodvox.paste.edit(s.shown, calm)
+    let settled = calm.len() - e.add.len() < sure.len()
+    if e.back > NEAR && !settled && s.held < PATIENCE { s.held += 1; return s.shown.clone() }
+    s.held = 0
+    s.shown = calm.clone()
+    move calm
+}
+
+/// `text`, but words that differ from `old` only in marks or capitals stay as in `old` until settled.
+priv fn keep_marks(old: str, sure: str, text: str) -> str {
+    if old.is_empty() { return text.clone() }
+    let before = old.split(" ")
+    let now = text.split(" ")
+    let settled = if sure.is_empty() { 0 } else { sure.split(" ").len() }
+    let out = ""
+    let same = true
+    for i in 0..now.len() {
+        if i > 0 { out.push(" ") }
+        same = same && i < before.len() && bare(before[i]) == bare(now[i])
+        out.push(if same && i >= settled { before[i] } else { now[i] })
+    }
+    move out
+}
+
+priv fn bare(word: str) -> str {
+    let w = word
+    while !w.is_empty() && is_mark(w.byte(w.len() - 1)) { w = w[0..w.len() - 1] }
+    w.lower()
+}
+/// `, . ! ? : ;`
+priv fn is_mark(b: u8) -> bool { b == 44 || b == 46 || b == 33 || b == 63 || b == 58 || b == 59 }
+
+test "marks and capitals wait until the words are settled" {
+    let s = Steady {}
+    assert s.next("", "ăn bún chả em thấy") == "ăn bún chả em thấy"
+    assert s.next("", "ăn bún chả, em thấy quán") == "ăn bún chả em thấy quán"
+    assert s.next("", "ăn bún chả. Em thấy quán mới") == "ăn bún chả em thấy quán mới"
+    assert s.next("ăn bún chả.", "ăn bún chả. Em thấy quán mới") == "ăn bún chả. em thấy quán mới"
+    assert s.next("ăn bún chả. Em thấy quán mới", "ăn bún chả. Em thấy quán mới") == "ăn bún chả. Em thấy quán mới"
+}
+
+test "a change far back must last, one near the end shows at once" {
+    let s = Steady {}
+    let long = "sáu giờ bốn mươi sáng thứ bảy"
+    assert s.next("", long) == long
+    assert s.next("", "6 giờ 40 sáng thứ bảy") == long
+    assert s.next("", "sáu giờ bốn mươi sáng thứ ba") == "sáu giờ bốn mươi sáng thứ ba"
+    for _ in 0..PATIENCE { assert s.next("", "6 giờ 40 sáng thứ ba") == "sáu giờ bốn mươi sáng thứ ba" }
+    assert s.next("", "6 giờ 40 sáng thứ ba") == "6 giờ 40 sáng thứ ba"
+}

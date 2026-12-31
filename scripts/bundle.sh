@@ -2,13 +2,15 @@
 # Builds "build/Bloodvox.app". Run scripts/fetch-tinyasr.sh first.
 set -eu
 cd "$(dirname "$0")/.."
+version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' app.blood)
+[ -n "$version" ] || { echo "no VERSION in app.blood" >&2; exit 1; }
 app="build/Bloodvox.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources/models"
 blood build bloodvox.main --opt 3 -o "$app/MacOS/bloodvox"
 cp models/vi.tzf models/en-ru-uk.tzf models/tinylid.bin models/silero_vad.onnx "$app/Resources/models/"
 cp vendor/TINYASR-LICENSE LICENSE "$app/Resources/"
 cp assets/icon.icns "$app/Resources/icon.icns"
-cat > "$app/Info.plist" <<'PLIST'
+cat > "$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -18,7 +20,7 @@ cat > "$app/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>bloodvox</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key>

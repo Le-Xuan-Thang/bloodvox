@@ -25,4 +25,8 @@ blood test
 - Open an issue first for anything that stores sound or text, or uses the network in a new way.
 - If you change how text is typed, also test with an input method running, such as EVKey. Those send the app's keys again as their own.
 
+## Releases
+
+Set the version in `app.blood` and `package.blood`, date its section in `CHANGELOG.md`, and push a tag such as `v0.1.1`. GitHub builds the app and publishes it with those notes.
+
 Your contributions are under the [MIT license](LICENSE).

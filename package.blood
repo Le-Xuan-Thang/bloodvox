@@ -2,7 +2,7 @@
 /// Speech recognition is TinyASR (`scripts/fetch-tinyasr.sh` builds it and downloads its models).
 Package {
     name: "bloodvox"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "bloodvox.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

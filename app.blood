@@ -16,7 +16,7 @@ const TABS: [Tab; 6] = [.Dictate, .Meeting, .Models, .Shortcuts, .Settings, .Hel
 pub enum Msg {
     Tick, Closed, Quit
     Go { tab: Tab }
-    OpenLanguages, SetLanguage { choice: u64 }, SetInsert { typed: bool }, SetLive { on: bool }, SetLook { light: bool }
+    OpenLanguages, SetLanguage { choice: u64 }, SetInsert { typed: bool }, SetCopy { on: bool }, SetLive { on: bool }, SetLook { light: bool }
     Ask, CopyLast
     Change { feature: bloodvox.dictation.Feature }, KeepOld, Clear { feature: bloodvox.dictation.Feature }, ResetShortcuts
     MeetingStart, MeetingPause, MeetingResume, MeetingEnd, ShowFiles
@@ -59,6 +59,8 @@ pub struct App {
     recording: Option<bloodvox.dictation.Feature> = .None
     /// Why the pressed combination was refused.
     refused: str = ""
+    /// Whether every dictation also goes to the clipboard.
+    copy: bool = true
     /// Whether to look for a new version by itself.
     updates: bool = true
     /// The newer version that can be downloaded, or empty.
@@ -77,7 +79,7 @@ const WIDTH: f32 = 780.0
 const HEIGHT: f32 = 600.0
 const SIDE: f32 = 190.0
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 /// The project on GitHub.
 pub const REPO: str = "Le-Xuan-Thang/bloodvox"
 
@@ -399,13 +401,16 @@ priv fn draw_meeting(a: App, pen: Pen, mut v: ui.View<Msg>) {
 priv fn draw_settings(a: App, pen: Pen, mut v: ui.View<Msg>) {
     draw_heading("Settings", if a.problem.is_empty() { "Changes are saved as you make them." } else { a.problem.clone() }, pen, mut v)
     v.col("general", ui.Box { style: pen.group }) { mut v =>
-        draw_row(0, "How your words arrive", if a.insert == .Type { "Types each character. Your clipboard is left alone." } else { "Uses the clipboard, so your last dictation stays there too." }, pen, mut v) { mut v =>
+        draw_row(0, "How your words arrive", if a.insert == .Type { "Types each character, without using the clipboard." } else { "Uses the clipboard, so your last dictation stays there too." }, pen, mut v) { mut v =>
             ui.kit.segments(mut v, "pick", ["Paste", "Type"], if a.insert == .Type { 1 } else { 0 }, 170.0, pen.theme) { i => Msg.SetInsert(i == 1) }
         }
-        draw_row(1, "Appearance", "", pen, mut v) { mut v =>
+        draw_row(1, "Copy to clipboard", "Keeps the last dictation on the clipboard, also after Live text or Type, so ⌘V pastes it again.", pen, mut v) { mut v =>
+            ui.kit.segments(mut v, "pick", ["Off", "On"], if a.copy { 1 } else { 0 }, 130.0, pen.theme) { i => Msg.SetCopy(i == 1) }
+        }
+        draw_row(2, "Appearance", "", pen, mut v) { mut v =>
             ui.kit.segments(mut v, "pick", ["Dark", "Light"], if a.look == .Light { 1 } else { 0 }, 170.0, pen.theme) { i => Msg.SetLook(i == 1) }
         }
-        draw_row(2, "Meeting transcripts", "Plain text files on this Mac. The sound itself is never saved.", pen, mut v) { mut v =>
+        draw_row(3, "Meeting transcripts", "Plain text files on this Mac. The sound itself is never saved.", pen, mut v) { mut v =>
             ui.kit.button(mut v, "files", "Show files", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .ShowFiles)
         }
     }
@@ -442,7 +447,7 @@ priv fn draw_help(a: App, pen: Pen, mut v: ui.View<Msg>) {
     v.col("fix", ui.Box { style: pen.group }) { mut v =>
         draw_answer(0, "The shortcuts do nothing", "Switch on Bloodvox under Accessibility. macOS can forget this after an update.", "Open", .Accessibility, pen, mut v)
         draw_answer(1, "It hears no speech", "Switch on Bloodvox under Microphone, and check which microphone the Mac uses.", "Open", .Microphone, pen, mut v)
-        draw_answer(2, "The words do not appear", "Your last dictation is kept on the Dictation page. In Settings, try Type instead of Paste.", "", .Guide, pen, mut v)
+        draw_answer(2, "The words do not appear", "Press ⌘V: your last dictation is on the clipboard. In Settings, try Type instead of Paste.", "", .Guide, pen, mut v)
         draw_answer(3, "The words are wrong", "Choose the spoken language instead of detecting it.", "", .Guide, pen, mut v)
     }
     v.col("more", ui.Box { style: pen.group }) { mut v =>

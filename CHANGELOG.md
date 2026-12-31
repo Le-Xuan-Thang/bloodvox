@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 (unreleased)
+
+- Fixed: with Live text on, long dictations flickered and lost words. The app deleted and retyped everything whenever the engine had no news. Now settled words stay, and only the end changes.
+- Every dictation is also put on the clipboard, after Live text and Type too, so ⌘V pastes it again. You can switch this off in Settings.
+- GitHub builds and tests the app on every change.
+
 ## 0.1.0 (2026-12-31)
 
 First version, for macOS on Apple silicon.

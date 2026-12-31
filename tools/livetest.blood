@@ -1,0 +1,36 @@
+/// `livetest MODELS LANGUAGE WAV`: feeds a WAV file as live sound, 100 ms at a time. Prints every
+/// change to the text as `seconds  deleted  added`, then the live text and the final text.
+namespace bloodvox.tools.livetest
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, bloodvox.asr.Tiny } {
+        let args = std.os.args()
+        try {
+            let engine = bloodvox.asr.Engine.open(args[0], args[0], 6)?
+            defer bloodvox.asr.Engine.close(move engine)
+            let pcm = bloodvox.audio.wav_samples(std.sys.Fs.read(args[2])?)
+            let live = bloodvox.asr.Live.new(args[1], args[1])
+            defer live.close()
+            let shown = ""
+            let deleted: u64 = 0
+            let at: u64 = 0
+            while at < pcm.len() {
+                let end = if at + 1600 < pcm.len() { at + 1600 } else { pcm.len() }
+                let text = engine.hear(mut live, pcm[at..end])?
+                at = end
+                if text == shown { continue }
+                let e = bloodvox.paste.edit(shown, text)
+                deleted += e.back
+                std.sys.Stdio.write_out("${bloodvox.app.clock(at.to_f32() / 16000.0)}\t${e.back}\t${e.add}\n")?
+                shown = move text
+            }
+            let last = engine.finish(mut live, [])? ?? ""
+            let e = bloodvox.paste.edit(shown, last)
+            std.sys.Stdio.write_out("deleted $deleted, then ${e.back} at the end\nLIVE  $shown\nFINAL $last\n")?
+            0
+        } catch {
+            bloodvox.asr.AsrError { what } => { std.sys.Stdio.eprintln("livetest: $what"); 1 }
+            _ => { std.sys.Stdio.eprintln("livetest: cannot read a file"); 1 }
+        }
+    }
+}

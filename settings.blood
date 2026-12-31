@@ -17,6 +17,8 @@ pub struct Settings {
     live: bool = false
     /// Ask GitHub for a newer version once a day.
     updates: bool = true
+    /// Put every dictation on the clipboard, however it was typed.
+    copy: bool = true
     engine: Engine = .TinyAsr
     server_url: str = ""
     server_model: str = ""
@@ -62,6 +64,7 @@ pub fn Settings.parse(text: str) -> Settings {
     let code = word(v, "language")
     if bloodvox.models.pack_for(code) is .Some(_) { s.language = move code }
     if v.get_view("live") is .Some(on) && on.as_bool() == .Some(true) { s.live = true }
+    if v.get_view("copy") is .Some(on) && on.as_bool() == .Some(false) { s.copy = false }
     if v.get_view("updates") is .Some(on) && on.as_bool() == .Some(false) { s.updates = false }
     if word(v, "engine") == "server" { s.engine = .Server }
     s.server_url = word(v, "server_url")
@@ -81,7 +84,7 @@ pub fn Settings.encode(s: Settings) -> str {
     let insert = if s.insert == .Paste { "paste" } else { "type" }
     let look = if s.look == .Dark { "dark" } else { "light" }
     let k = s.hotkeys
-    "{\"language\":${quoted(s.language)},\"engine\":\"$engine\",\"server_url\":${quoted(s.server_url)},\"server_model\":${quoted(s.server_model)},\"live\":${s.live},\"updates\":${s.updates},\"insert\":\"$insert\",\"look\":\"$look\",\"hold\":${pack(k.hold)},\"toggle\":${pack(k.toggle)},\"meeting\":${pack(k.meeting)}}\n"
+    "{\"language\":${quoted(s.language)},\"engine\":\"$engine\",\"server_url\":${quoted(s.server_url)},\"server_model\":${quoted(s.server_model)},\"live\":${s.live},\"updates\":${s.updates},\"copy\":${s.copy},\"insert\":\"$insert\",\"look\":\"$look\",\"hold\":${pack(k.hold)},\"toggle\":${pack(k.toggle)},\"meeting\":${pack(k.meeting)}}\n"
 }
 
 /// Where settings and meeting transcripts live.
@@ -102,13 +105,13 @@ pub fn save(s: Settings) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoErr
 }
 
 test "settings survive a round trip and ignore damage" {
-    let s = Settings { language: "vi", insert: .Type, look: .Light, live: true, updates: false, engine: .Server, server_url: "http://a/\"b\"", server_model: "whisper-1" }
+    let s = Settings { language: "vi", insert: .Type, look: .Light, live: true, updates: false, copy: false, engine: .Server, server_url: "http://a/\"b\"", server_model: "whisper-1" }
     s.hotkeys.assign(.Hold, .Some(bloodvox.dictation.Hotkey { control: true, meta: true, code: 9 }))
     s.hotkeys.assign(.Meeting, .None)
     let back = Settings.parse(s.encode())
     assert back.hotkeys == s.hotkeys && back.hotkeys.meeting is .None
-    assert back.live && !back.updates && back.engine == .Server && back.server_url == s.server_url && back.server_model == "whisper-1"
+    assert back.live && !back.updates && !back.copy && back.engine == .Server && back.server_url == s.server_url && back.server_model == "whisper-1"
     assert back.language == "vi" && back.insert == .Type && back.look == .Light
     let d = Settings.parse("{broken")
-    assert d.updates && d.language == "auto" && d.hotkeys == bloodvox.dictation.Hotkeys.standard()
+    assert d.updates && d.copy && d.language == "auto" && d.hotkeys == bloodvox.dictation.Hotkeys.standard()
 }

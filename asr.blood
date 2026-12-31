@@ -27,6 +27,7 @@ shareable extern service Tiny {
     fn clip_free(c: Clip) = "tinyasr_file_free"
     fn live_new(m: Models, lang: std.ffi.CStr, clock: u64, beam: u32, low_cpu: i32, mut err: [u8]) -> Option<Session> = "tinyasr_session_new"
     fn live_push(s: Session, pcm: [f32]) -> Option<std.ffi.CStr> = "tinyasr_session_push"
+    fn live_finish(s: Session) -> Option<std.ffi.CStr> = "tinyasr_session_finish"
     fn live_free(s: Session) = "tinyasr_session_free"
     fn lid_load(bytes: [u8]) -> Option<Lid> = "tinylid_load"
     fn lid_free(m: Lid) = "tinylid_free"
@@ -147,13 +148,15 @@ priv fn add_words(mut out: str, words: std.json.Value) {
         let .Some(field) = word.get_view("text") else { continue }
         let .Some(t) = field.as_str_view() else { continue }
         if t.trim().is_empty() { continue }
-        if !out.is_empty() { out.push(" ") }
+        // Chinese characters and Khmer syllables join the word before them.
+        let joined = if word.get_view("join") is .Some(j) { j.as_bool() == .Some(true) } else { false }
+        if !out.is_empty() && !joined { out.push(" ") }
         out.push(t.trim())
     }
 }
 
 /// Words while they are being spoken. `open` is empty until the language is known.
-pub struct Live { priv open: Option<Session> = .None, priv waiting: Vec<f32> = [], priv language: str, priv among: str, priv tried: u64 = 0, priv sure: str = "" }
+pub struct Live { priv open: Option<Session> = .None, priv waiting: Vec<f32> = [], priv language: str, priv among: str, priv tried: u64 = 0, priv sure: str = "", priv shown: str = "", priv steady: bloodvox.steady.Steady = bloodvox.steady.Steady.new() }
 
 /// Sound needed before guessing the language, and between guesses.
 const GUESS: u64 = 24_000
@@ -182,26 +185,44 @@ pub fn Engine.hear(mut e: Engine, mut l: Live, pcm: [f32]) -> str needs { Tiny, 
     }
     let .Some(session) = l.open else { return "" }
     let sound = std.mem.take(mut l.waiting)
-    let .Some(json) = Tiny.live_push(session, sound) else { return l.sure.clone() }
+    let .Some(json) = Tiny.live_push(session, sound) else { return l.steady.next(l.sure, l.shown) }
     let events = json.to_str() catch { _ => fail AsrError { what: "the engine returned bad text" } }
-    read_events(events, mut l.sure)?
+    l.read(events)?
+    l.steady.next(l.sure, l.shown)
 }
 
-/// Adds the final words among `events` to `sure` and returns it with the words that may still change.
-priv fn read_events(events: str, mut sure: str) -> str fails { AsrError } {
+/// The rest of the sound has come: settles the last words and returns the whole text. Settled words
+/// stay as they are, so only the end changes. `.None` when no language was found yet.
+pub fn Engine.finish(mut e: Engine, mut l: Live, rest: [f32]) -> Option<str> needs { Tiny, std.sys.Fs } fails { AsrError } {
+    let _ = e.hear(mut l, rest)?
+    let .Some(session) = l.open else { return .None }
+    let silence = Vec.filled<f32>(PAD, 0.0)
+    let _ = e.hear(mut l, silence)?
+    let .Some(json) = Tiny.live_finish(session) else { return .Some(l.shown.clone()) }
+    let events = json.to_str() catch { _ => fail AsrError { what: "the engine returned bad text" } }
+    l.read(events)?
+    .Some(l.shown.clone())
+}
+
+/// Takes in the engine's news. Without any, the words shown stay.
+priv fn Live.read(mut l: Live, events: str) fails { AsrError } {
     let list = std.json.Value.parse(events) catch { _ => fail AsrError { what: "the engine returned bad JSON" } }
-    let maybe = ""
     for i in 0..list.len() {
         let .Some(event) = list.at_view(i) else { continue }
-        if event.get_view("words") is .Some(words) { add_words(mut sure, words) }
-        if event.get_view("open") is .Some(words) { maybe = ""; add_words(mut maybe, words) }
-        if event.get_view("tail") is .Some(words) { add_words(mut maybe, words) }
+        if event.get_view("words") is .Some(words) {
+            if event.get_view("type") is .Some(t) && t.as_str_view() == .Some("replace") { l.sure = "" }
+            add_words(mut l.sure, words)
+            l.shown = l.sure.clone()
+        }
+        if event.get_view("open") is .Some(open) {
+            let text = l.sure.clone()
+            add_words(mut text, open)
+            if event.get_view("tail") is .Some(tail) { add_words(mut text, tail) }
+            // Dots after a word that can still change only flicker; the final words bring the real ones.
+            while text.len() > l.sure.len() && text.ends_with(".") { text = text[0..text.len() - 1].clone() }
+            l.shown = move text
+        }
     }
-    // Dots after a word that can still change only flicker; the final words bring the real ones.
-    while maybe.ends_with(".") { maybe = maybe[0..maybe.len() - 1].clone() }
-    if maybe.is_empty() { return sure.clone() }
-    if sure.is_empty() { return move maybe }
-    "$sure $maybe"
 }
 
 pub fn Live.close(mut l: Live) needs { Tiny } {
@@ -217,9 +238,21 @@ test "append_words joins pieces with single spaces" {
 }
 
 test "live words settle and the rest is replaced" {
-    let sure = ""
-    assert read_events(r#"[{"type":"partial","open":[{"text":"Xin"}],"tail":[{"text":"chao..."}]}]"#, mut sure)? == "Xin chao"
-    assert sure.is_empty()
-    assert read_events(r#"[{"type":"commit","words":[{"text":"Xin"},{"text":"chào."}]},{"type":"partial","open":[],"tail":[{"text":"Các"}]}]"#, mut sure)? == "Xin chào. Các"
-    assert sure == "Xin chào."
+    let l = Live.new("vi", "vi")
+    l.read(r#"[{"type":"partial","open":[{"text":"Xin"}],"tail":[{"text":"chao..."}]}]"#)?
+    assert l.shown == "Xin chao" && l.sure.is_empty()
+    l.read("[]")?
+    assert l.shown == "Xin chao"
+    l.read(r#"[{"type":"eou","at":1.0,"p":0.1}]"#)?
+    assert l.shown == "Xin chao"
+    l.read(r#"[{"type":"commit","words":[{"text":"Xin"},{"text":"chào."}]},{"type":"partial","open":[],"tail":[{"text":"Các"}]}]"#)?
+    assert l.shown == "Xin chào. Các" && l.sure == "Xin chào."
+    l.read(r#"[{"type":"partial","open":[],"tail":[]}]"#)?
+    assert l.shown == "Xin chào."
+}
+
+test "joined words have no space before them" {
+    let l = Live.new("zh-Hans", "zh-Hans")
+    l.read(r#"[{"type":"commit","words":[{"text":"你"}]},{"type":"partial","open":[{"text":"好","join":true}],"tail":[]}]"#)?
+    assert l.shown == "你好"
 }

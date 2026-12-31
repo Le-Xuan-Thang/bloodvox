@@ -10,7 +10,11 @@ const TAIL_NS: u64 = 120_000_000
 @derive(Copy) enum Use { Dictation, Passage { at: u64 }, Test }
 
 /// Speech to transcribe, on the user's `server` if there is one.
-struct Job { pcm: Vec<f32>, language: str, among: str, server: Option<bloodvox.server.Server>, purpose: Use }
+struct Job {
+    pcm: Vec<f32>, language: str, among: str, server: Option<bloodvox.server.Server>, purpose: Use
+    /// Where the sound begins that the live words have not heard, when they become the result.
+    rest: Option<u64> = .None
+}
 enum Done { Loaded, NoModel { what: str }, Text { text: str, ms: u64, purpose: Use }, Failed { what: str, purpose: Use }, Live { id: u64, text: str }, Fetched { pack: u64, problem: str }, Looked { answer: bloodvox.update.Answer } }
 
 /// Work for the speech task. The `Live` ones follow a dictation while it is spoken.
@@ -79,7 +83,11 @@ priv fn work(dir: str, mine: str, jobs: std.sync.Channel<Work>, done: std.sync.C
         let text = try {
             match job.server {
                 .Some(s) => s.transcribe(job.pcm, job.language)?
-                .None => engine.transcribe(job.pcm, job.language, job.among)?
+                .None => {
+                    // Words already typed live are only completed; doing it all again would rewrite the whole text.
+                    let ended = if job.rest is .Some(from) && live_id != 0 { engine.finish(mut live, job.pcm[from..job.pcm.len()])? } else { Option<str>.None }
+                    match ended { .Some(t) => t, .None => engine.transcribe(job.pcm, job.language, job.among)? }
+                }
             }
         } catch {
             bloodvox.asr.AsrError { what } => { let _ = done.try_send(.Failed { what, purpose: job.purpose }); bell.ring(); continue }
@@ -132,7 +140,7 @@ priv fn State.job(s: State, move pcm: Vec<f32>, purpose: Use) -> Job {
 }
 
 priv fn save(a: bloodvox.app.App) needs { std.sys.Env, std.sys.Fs } {
-    bloodvox.settings.save(bloodvox.settings.Settings { language: a.language.clone(), hotkeys: a.hotkeys, insert: a.insert, look: a.look, live: a.live, updates: a.updates, engine: a.engine, server_url: a.server_url.value.clone(), server_model: a.server_model.value.clone() }) catch { _ => return }
+    bloodvox.settings.save(bloodvox.settings.Settings { language: a.language.clone(), hotkeys: a.hotkeys, insert: a.insert, look: a.look, live: a.live, updates: a.updates, copy: a.copy, engine: a.engine, server_url: a.server_url.value.clone(), server_model: a.server_model.value.clone() }) catch { _ => return }
 }
 
 /// Acts on what the keyboard, the menu, the microphone and the worker have done since the last tick.
@@ -185,8 +193,11 @@ priv fn tick(mut s: State, jobs: std.sync.Channel<Work>, done: std.sync.Channel<
         s.stop_at = .None
         if s.app.phase == .Listening {
             s.app.phase = .Writing
+            let job = s.job(s.mic.finish(), .Dictation)
+            if !s.live.typed.is_empty() && s.live.sent <= job.pcm.len() { job.rest = .Some(s.live.sent) }
+            let sent = jobs.try_send(.Once(move job)) is .Ok(_)
             if s.live.on { let _ = jobs.try_send(.LiveClose) }
-            if jobs.try_send(.Once(s.job(s.mic.finish(), .Dictation))) is .Err(_) { settle(mut s, "The speech model is not running.") }
+            if !sent { settle(mut s, "The speech model is not running.") }
         }
     }
     if s.app.meeting.status == .Live { hear(mut s, s.mic.drain(), jobs) }
@@ -250,10 +261,13 @@ priv fn collect(mut s: State, done: std.sync.Channel<Done>) needs { bloodvox.mac
                     let kept = follow(mut s, text)
                     s.app.last = text.clone()
                     s.app.last_ms = ms
-                    settle(mut s, if kept { "" } else { "You took over, so the last corrections were not typed. The full text is below." })
+                    let copied = s.app.copy && bloodvox.paste.copy(text)
+                    let place = if copied { "The full text is below and on the clipboard." } else { "The full text is below." }
+                    settle(mut s, if kept { "" } else { "The last corrections were not typed. $place" })
                     continue
                 }
                 let sent = if s.app.insert == .Type { bloodvox.paste.type_out(text) } else { bloodvox.paste.insert(text) }
+                if s.app.copy && s.app.insert == .Type { let _ = bloodvox.paste.copy(text) }
                 s.app.last = text.clone()
                 s.app.last_ms = ms
                 settle(mut s, if sent { "" } else { "Could not type. The text is below." })
@@ -399,7 +413,7 @@ pub fn main() -> u8 {
             bell
             built_in: dir.clone()
             mine: mine.clone()
-            app: bloodvox.app.App { language: kept.language.clone(), engine: kept.engine, installed: bloodvox.models.installed(dir, mine), hotkeys: kept.hotkeys, insert: kept.insert, look: kept.look, live: kept.live, updates: kept.updates, wake_fd: bell.ear, screen_w: bloodvox.mac.Sys.display_bounds(bloodvox.mac.Sys.main_display()).w.to_f32() }
+            app: bloodvox.app.App { language: kept.language.clone(), engine: kept.engine, installed: bloodvox.models.installed(dir, mine), hotkeys: kept.hotkeys, insert: kept.insert, look: kept.look, live: kept.live, updates: kept.updates, copy: kept.copy, wake_fd: bell.ear, screen_w: bloodvox.mac.Sys.display_bounds(bloodvox.mac.Sys.main_display()).w.to_f32() }
             keys: bloodvox.keyboard.Keyboard.new(kept.hotkeys, bell)
             mic: bloodvox.mic.Mic.new()
         }
@@ -445,6 +459,7 @@ pub fn main() -> u8 {
                         .LookForUpdate => { s.app.update_note = "Asking GitHub…"; let _ = asked.try_send(true) }
                         .SetUpdates { on } => { s.app.updates = on; s.app.update_note = ""; save(s.app) }
                         .SetLive { on } => { s.app.live = on; save(s.app) }
+                        .SetCopy { on } => { s.app.copy = on; save(s.app) }
                         .SetInsert { typed } => { s.app.insert = if typed { .Type } else { .Paste }; save(s.app) }
                         .SetLook { light } => { s.app.look = if light { .Light } else { .Dark }; save(s.app) }
                         .Ask => {
