@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The download is now a DMG: open it and drag Bloodvox to Applications.
+
 ## 0.1.1 (2026-12-31)
 
 - Fixed: with Live text on, long dictations flickered and lost words. The app deleted and retyped everything whenever the engine had no news. Now settled words stay, and only the end changes.

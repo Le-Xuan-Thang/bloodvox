@@ -27,6 +27,6 @@ blood test
 
 ## Releases
 
-Set the version in `app.blood` and `package.blood`, date its section in `CHANGELOG.md`, and push a tag such as `v0.1.1`. GitHub builds the app and publishes it with those notes.
+Set the version in `app.blood` and `package.blood`, date its section in `CHANGELOG.md`, and merge that through a pull request. Then push a tag such as `v0.1.1` on `main`. GitHub builds the app and publishes it with those notes.
 
 Your contributions are under the [MIT license](LICENSE).

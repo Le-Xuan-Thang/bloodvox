@@ -33,7 +33,7 @@ Hold a shortcut in any app, speak, and let go. Your words appear at the cursor. 
 
 Bloodvox needs macOS 15 or later on Apple silicon.
 
-1. Download the Bloodvox zip file from the [latest release](https://github.com/Le-Xuan-Thang/bloodvox/releases/latest), unzip it and move **Bloodvox** to Applications.
+1. Download the `.dmg` file from the [latest release](https://github.com/Le-Xuan-Thang/bloodvox/releases/latest), open it and drag **Bloodvox** to Applications.
 2. Open it. The app is not signed with an Apple developer certificate, so macOS blocks it the first time. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
 3. Allow **Accessibility** and **Microphone** when macOS asks, then hold **⌥ `** and speak.
 
