@@ -1,0 +1,44 @@
+/// Sample conversion shared by the microphone and the command-line tools.
+namespace bloodvox.audio
+
+/// `data` as a little-endian chunk tag.
+const DATA: u32 = 0x6174_6164
+
+/// The samples of a 16-bit mono WAV file, scaled to [-1, 1]. Empty when there is no `data` chunk.
+pub fn wav_samples(file: [u8]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let at: u64 = 12
+    while at + 8 <= file.len() {
+        let size = std.bytes.load_u32_le(file, at + 4).to_u64()
+        if std.bytes.load_u32_le(file, at) == DATA {
+            let end = std.num.min(at + 8 + size, file.len())
+            let i = at + 8
+            while i + 2 <= end {
+                let v = (file[i].to_u16() | (file[i + 1].to_u16() << 8)).to_i16()
+                out.push(v.to_f32() / 32767.0)
+                i += 2
+            }
+            return move out
+        }
+        at += 8 + size + (size & 1)
+    }
+    move out
+}
+
+/// Loudness of `pcm` in [0, 1] for the level meter.
+pub fn level(pcm: [f32]) -> f32 {
+    if pcm.len() == 0 { return 0.0 }
+    let sum: f32 = 0.0
+    for x in pcm { sum += x * x }
+    std.f32.min(std.f32.sqrt(sum / pcm.len().to_f32()) * 6.0, 1.0)
+}
+
+test "wav_samples skips chunks before data" {
+    let f: Vec<u8> = []
+    f.append_copy(std.bytes.of_str("RIFF0000WAVEfmt "))
+    f.append_copy([2u8, 0, 0, 0, 9, 9])
+    f.append_copy(std.bytes.of_str("data"))
+    f.append_copy([4u8, 0, 0, 0, 0xff, 0x7f, 0x01, 0x80])
+    let s = wav_samples(f)
+    assert s.len() == 2 && s[0] == 1.0 && s[1] == -1.0
+}

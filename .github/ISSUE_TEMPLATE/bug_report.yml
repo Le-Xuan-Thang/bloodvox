@@ -1,0 +1,24 @@
+name: Bug report
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: Bloodvox (on the Settings page) and macOS.
+      placeholder: "Bloodvox 0.1.0, macOS 15.6"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: The app you were typing in, the language, Live text on or off, This Mac or My server, and any input method such as EVKey.

@@ -1,0 +1,61 @@
+/// Asks GitHub which release is the newest. Nothing about the user or the Mac is sent.
+namespace bloodvox.update
+
+pub enum Answer { Newer { version: str }, Current, Unknown { why: str } }
+
+/// The newest release of `repo` (`owner/name`), compared with `mine`.
+pub fn look(repo: str, mine: str) -> Answer needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/curl")
+    for a in ["-q", "-sS", "--proto", "=https", "--connect-timeout", "4", "--max-time", "6", "-A", "bloodvox", "-w", "\n%{http_code}", "--url", "https://api.github.com/repos/$repo/releases/latest"] { std.sys.arg(mut cmd, a) }
+    let out = std.sys.Process.run(cmd) catch { _ => return .Unknown("Could not reach GitHub.") }
+    read(out.stdout, mine)
+}
+
+/// `reply` is GitHub's JSON with the status code on a line of its own after it.
+priv fn read(reply: str, mine: str) -> Answer {
+    // No release has been published yet.
+    if reply.ends_with("\n404") { return .Current }
+    if !reply.ends_with("\n200") { return .Unknown("GitHub did not answer. Try again later.") }
+    let odd = "GitHub's answer could not be read."
+    let v = std.json.Value.parse(reply[0..reply.len() - 4]) catch { _ => return .Unknown(odd) }
+    let .Some(field) = v.get_view("tag_name") else { return .Unknown(odd) }
+    let .Some(tag) = field.as_str_view() else { return .Unknown(odd) }
+    let .Some(theirs) = numbers(tag) else { return .Unknown(odd) }
+    let .Some(ours) = numbers(mine) else { return .Unknown(odd) }
+    for i in 0..3u64 {
+        if theirs[i] > ours[i] { return .Newer("${theirs[0]}.${theirs[1]}.${theirs[2]}") }
+        if theirs[i] < ours[i] { return .Current }
+    }
+    .Current
+}
+
+/// `v1.2.3` or `1.2` as three numbers.
+priv fn numbers(tag: str) -> Option<[u64; 3]> {
+    let text = if tag.starts_with("v") { tag[1..tag.len()].clone() } else { tag.clone() }
+    let parts = text.split(".")
+    if parts.len() > 3 { return .None }
+    let out: [u64; 3] = [0; 3]
+    for i in 0..parts.len() {
+        if parts[i].is_empty() || parts[i].len() > 6 { return .None }
+        for k in 0..parts[i].len() {
+            let b = parts[i].byte(k)
+            if b < 48 || b > 57 { return .None }
+            out[i] = out[i] * 10 + (b - 48).to_u64()
+        }
+    }
+    .Some(out)
+}
+
+test "only a higher version is news" {
+    assert read("{\"tag_name\":\"v0.2.0\"}\n200", "0.1.9") is .Newer(_)
+    assert read("{\"tag_name\":\"v0.10.0\"}\n200", "0.9.0") is .Newer(_)
+    assert read("{\"tag_name\":\"0.1\"}\n200", "0.1.0") is .Current
+    assert read("{\"tag_name\":\"v0.1.0\"}\n200", "0.2.0") is .Current
+}
+
+test "no release and bad answers are not news" {
+    assert read("{\"message\":\"Not Found\"}\n404", "0.1.0") is .Current
+    assert read("{\"message\":\"rate limit\"}\n403", "0.1.0") is .Unknown(_)
+    assert read("{\"tag_name\":\"nightly\"}\n200", "0.1.0") is .Unknown(_)
+    assert read("", "0.1.0") is .Unknown(_)
+}

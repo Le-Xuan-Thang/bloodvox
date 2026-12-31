@@ -1,0 +1,25 @@
+/// Bloodvox: hold a shortcut, speak, release, and the words are typed.
+/// Speech recognition is TinyASR (`scripts/fetch-tinyasr.sh` builds it and downloads its models).
+Package {
+    name: "bloodvox"
+    version: "0.1.0"
+    entry: "bloodvox.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "tinyasr_*", "tinylid_*", "bloodvox_*"
+            "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod", "sel_registerName"
+            "CF*", "CG*", "AX*", "AudioQueue*", "memcpy", "memmove", "dlsym", "socketpair", "send", "recv", "_NSGetExecutablePath"
+            "NSPasteboard", "generalPasteboard", "clearContents", "setString:forType:"
+            "NSObject", "new", "retain", "NSStatusBar", "systemStatusBar", "statusItemWithLength:", "button", "NSImage", "imageWithSystemSymbolName:accessibilityDescription:", "setImage:", "setTitle:"
+            "NSMenu", "addItemWithTitle:action:keyEquivalent:", "setMenu:", "setTarget:", "setTag:", "tag"
+            "NSApplication", "sharedApplication", "setActivationPolicy:", "activateIgnoringOtherApps:", "isActive"
+        ]
+        common: Link { libs: ["tinyasr"], lib_dirs: ["vendor/lib"] }
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "AudioToolbox", "CoreFoundation"] }
+    }
+}

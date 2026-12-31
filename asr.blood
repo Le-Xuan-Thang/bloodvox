@@ -1,0 +1,225 @@
+/// Speech to text with TinyASR: one pack per language, and `tinylid` to tell them apart.
+namespace bloodvox.asr
+
+pub const RATE: u64 = 16_000
+/// Silence added at both ends. Without it TinyASR drops the first words of a clip that starts
+/// abruptly, which a push-to-talk recording always does.
+const PAD: u64 = 4_800
+const BEAM: u32 = 4
+
+@derive(Show) pub struct AsrError { what: str }
+
+@repr(transparent) @derive(Copy) struct Models { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Clip { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Session { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Lid { priv raw: u64 }
+
+shareable extern service Tiny {
+    fn load(asr: std.ffi.CStr, vad: std.ffi.CStr, mut err: [u8]) -> Option<Models> = "tinyasr_load_file"
+    fn free(m: Models) = "tinyasr_free"
+    fn lang_count(m: Models) -> u32 = "tinyasr_lang_count"
+    fn lang(m: Models, ix: u32) -> std.ffi.CStr = "tinyasr_lang"
+    fn set_threads(m: Models, threads: u32) = "tinyasr_set_threads"
+    fn clip_new(m: Models, lang: std.ffi.CStr, beam: u32, mut err: [u8]) -> Option<Clip> = "tinyasr_file_new"
+    fn clip_push(c: Clip, pcm: [f32]) = "tinyasr_file_push"
+    fn clip_finish(c: Clip) = "tinyasr_file_finish"
+    fn clip_next(c: Clip) -> Option<std.ffi.CStr> = "tinyasr_file_next"
+    fn clip_free(c: Clip) = "tinyasr_file_free"
+    fn live_new(m: Models, lang: std.ffi.CStr, clock: u64, beam: u32, low_cpu: i32, mut err: [u8]) -> Option<Session> = "tinyasr_session_new"
+    fn live_push(s: Session, pcm: [f32]) -> Option<std.ffi.CStr> = "tinyasr_session_push"
+    fn live_free(s: Session) = "tinyasr_session_free"
+    fn lid_load(bytes: [u8]) -> Option<Lid> = "tinylid_load"
+    fn lid_free(m: Lid) = "tinylid_free"
+    fn lid_vad(m: Lid, vad: [u8]) -> i32 = "tinylid_set_vad"
+    fn lid_threads(m: Lid, threads: u32) = "tinylid_set_threads"
+    fn lid_detect(m: Lid, pcm: [f32], among: std.ffi.CStr, mut lang: [u8], mut p: f32) -> i32 = "tinylid_detect"
+}
+
+struct Opened { file: str, models: Models }
+
+/// The language detector, and the packs used so far; each loads at its first use. Free with `close`.
+pub linear struct Engine { priv dir: str, priv mine: str, priv open: Vec<Opened>, priv lid: Lid, priv threads: u32 }
+
+priv fn c_text(buf: [u8]) -> str {
+    let end: u64 = 0
+    while end < buf.len() && buf[end] != 0 { end += 1 }
+    std.text.from_utf8_lossy(buf[0..end])
+}
+
+/// Opens the engine. Packs come from `dir` inside the app, or from the user's folder `mine`.
+pub fn Engine.open(dir: str, mine: str, threads: u32) -> Engine needs { Tiny, std.sys.Fs } fails { AsrError, std.sys.IoError } {
+    let lid_bytes = std.sys.Fs.read("$dir/tinylid.bin")?
+    let vad = std.sys.Fs.read("$dir/silero_vad.onnx")?
+    let .Some(lid) = Tiny.lid_load(lid_bytes) else { fail AsrError { what: "tinylid.bin is damaged" } }
+    let _ = Tiny.lid_vad(lid, vad)
+    Tiny.lid_threads(lid, threads)
+    Engine { dir: dir.clone(), mine: mine.clone(), open: [], lid, threads }
+}
+
+/// The pack that recognizes `code`, loaded.
+pub fn Engine.pack(mut e: Engine, code: str) -> Models needs { Tiny, std.sys.Fs } fails { AsrError } {
+    let .Some(ix) = bloodvox.models.pack_for(code) else { fail AsrError { what: "No language pack for $code." } }
+    let file = bloodvox.models.PACKS[ix].file
+    for o in e.open { if o.file == file { return o.models } }
+    let path = if std.sys.Fs.exists("${e.dir}/$file") ?? false { "${e.dir}/$file" } else { "${e.mine}/$file" }
+    if !(std.sys.Fs.exists(path) ?? false) { fail AsrError { what: "Download the ${bloodvox.models.PACKS[ix].names} pack on the Models page." } }
+    let err: [u8; 512] = [0; 512]
+    let got = provide { std.mem.Arena } {
+        let pack = std.ffi.CStr.from_str(path) catch { _ => fail AsrError { what: "Bad path: $path" } }
+        let vad = std.ffi.CStr.from_str("${e.dir}/silero_vad.onnx") catch { _ => fail AsrError { what: "Bad path: ${e.dir}" } }
+        Tiny.load(pack, vad, mut err)
+    }
+    let .Some(m) = got else { fail AsrError { what: "$file: ${c_text(err)}" } }
+    Tiny.set_threads(m, e.threads)
+    e.open.push(Opened { file: file.clone(), models: m })
+    m
+}
+
+pub fn Engine.close(move e: Engine) needs { Tiny } {
+    let Engine { open, lid, .. } = move e
+    for o in open { Tiny.free(o.models) }
+    Tiny.lid_free(lid)
+}
+
+/// The language spoken in `pcm`, one of the comma-separated `among`, or `None` when nobody speaks.
+pub fn Engine.detect(e: Engine, pcm: [f32], among: str) -> Option<str> needs { Tiny } {
+    let code: [u8; 32] = [0; 32]
+    let p: f32 = 0.0
+    let got = provide { std.mem.Arena } {
+        let list = std.ffi.CStr.from_str(among) catch { _ => return .None }
+        Tiny.lid_detect(e.lid, pcm, list, mut code, mut p)
+    }
+    if got != 1 { return .None }
+    .Some(base(c_text(code)))
+}
+
+/// `zh-Hans` and `zh_Hans` are both `zh`.
+priv fn base(code: str) -> str {
+    let at = code.find("-") catch { _ => return code.clone() }
+    code[0..at].clone()
+}
+
+/// The pack's own name for `code`: `zh` may be called `zh-Hans` in it.
+priv fn code_in(m: Models, code: str) -> str needs { Tiny } {
+    for i in 0..Tiny.lang_count(m) {
+        let name = Tiny.lang(m, i).to_str() catch { _ => continue }
+        if base(name) == code { return name.clone() }
+    }
+    code.clone()
+}
+
+/// The words in 16 kHz mono `pcm`; empty when there is no speech. `language` is a code, or `auto` to
+/// choose one of the comma-separated `among`.
+pub fn Engine.transcribe(mut e: Engine, pcm: [f32], language: str, among: str) -> str needs { Tiny, std.sys.Fs } fails { AsrError } {
+    let padded: Vec<f32> = Vec.with_capacity(pcm.len() + 2 * PAD)
+    for _ in 0..PAD { padded.push(0.0) }
+    for x in pcm { padded.push(x) }
+    for _ in 0..PAD { padded.push(0.0) }
+    let spoken = language.clone()
+    if language == "auto" { let .Some(l) = e.detect(padded, among) else { return "" }; spoken = move l }
+    let m = e.pack(spoken)?
+    let err: [u8; 512] = [0; 512]
+    let opened = provide { std.mem.Arena } {
+        let code = std.ffi.CStr.from_str(code_in(m, spoken)) catch { _ => fail AsrError { what: "Bad language code." } }
+        Tiny.clip_new(m, code, BEAM, mut err)
+    }
+    let .Some(clip) = opened else { fail AsrError { what: c_text(err) } }
+    defer Tiny.clip_free(clip)
+    Tiny.clip_push(clip, padded)
+    Tiny.clip_finish(clip)
+    let text = ""
+    while Tiny.clip_next(clip) is .Some(json) {
+        let piece = json.to_str() catch { _ => fail AsrError { what: "the engine returned bad text" } }
+        append_words(mut text, piece)?
+    }
+    move text
+}
+
+/// Appends the `"text"` of each word in one JSON piece, separated by single spaces.
+pub fn append_words(mut out: str, piece: str) fails { AsrError } {
+    let words = std.json.Value.parse(piece) catch { _ => fail AsrError { what: "the engine returned bad JSON" } }
+    add_words(mut out, words)
+}
+
+priv fn add_words(mut out: str, words: std.json.Value) {
+    for i in 0..words.len() {
+        let .Some(word) = words.at_view(i) else { continue }
+        let .Some(field) = word.get_view("text") else { continue }
+        let .Some(t) = field.as_str_view() else { continue }
+        if t.trim().is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(t.trim())
+    }
+}
+
+/// Words while they are being spoken. `open` is empty until the language is known.
+pub struct Live { priv open: Option<Session> = .None, priv waiting: Vec<f32> = [], priv language: str, priv among: str, priv tried: u64 = 0, priv sure: str = "" }
+
+/// Sound needed before guessing the language, and between guesses.
+const GUESS: u64 = 24_000
+const GUESS_AGAIN: u64 = 8_000
+
+pub fn Live.new(language: str, among: str) -> Live { Live { language: language.clone(), among: among.clone(), waiting: Vec.filled<f32>(PAD, 0.0) } }
+
+/// Takes in more sound and returns all the words so far. The last few can still change.
+pub fn Engine.hear(mut e: Engine, mut l: Live, pcm: [f32]) -> str needs { Tiny, std.sys.Fs } fails { AsrError } {
+    for x in pcm { l.waiting.push(x) }
+    if l.open is .None {
+        if l.language == "auto" {
+            if l.waiting.len() < PAD + GUESS || l.waiting.len() < l.tried + GUESS_AGAIN { return "" }
+            l.tried = l.waiting.len()
+            let .Some(code) = e.detect(l.waiting, l.among) else { return "" }
+            l.language = move code
+        }
+        let m = e.pack(l.language)?
+        let err: [u8; 512] = [0; 512]
+        let got = provide { std.mem.Arena } {
+            let code = std.ffi.CStr.from_str(code_in(m, l.language)) catch { _ => fail AsrError { what: "Bad language code." } }
+            Tiny.live_new(m, code, 0, 1, 0, mut err)
+        }
+        let .Some(_) = got else { fail AsrError { what: c_text(err) } }
+        l.open = got
+    }
+    let .Some(session) = l.open else { return "" }
+    let sound = std.mem.take(mut l.waiting)
+    let .Some(json) = Tiny.live_push(session, sound) else { return l.sure.clone() }
+    let events = json.to_str() catch { _ => fail AsrError { what: "the engine returned bad text" } }
+    read_events(events, mut l.sure)?
+}
+
+/// Adds the final words among `events` to `sure` and returns it with the words that may still change.
+priv fn read_events(events: str, mut sure: str) -> str fails { AsrError } {
+    let list = std.json.Value.parse(events) catch { _ => fail AsrError { what: "the engine returned bad JSON" } }
+    let maybe = ""
+    for i in 0..list.len() {
+        let .Some(event) = list.at_view(i) else { continue }
+        if event.get_view("words") is .Some(words) { add_words(mut sure, words) }
+        if event.get_view("open") is .Some(words) { maybe = ""; add_words(mut maybe, words) }
+        if event.get_view("tail") is .Some(words) { add_words(mut maybe, words) }
+    }
+    // Dots after a word that can still change only flicker; the final words bring the real ones.
+    while maybe.ends_with(".") { maybe = maybe[0..maybe.len() - 1].clone() }
+    if maybe.is_empty() { return sure.clone() }
+    if sure.is_empty() { return move maybe }
+    "$sure $maybe"
+}
+
+pub fn Live.close(mut l: Live) needs { Tiny } {
+    if l.open is .Some(s) { Tiny.live_free(s) }
+    l.open = .None
+}
+
+test "append_words joins pieces with single spaces" {
+    let out = ""
+    append_words(mut out, r#"[{"text":"Xin","start":0.1,"end":0.2},{"text":" chào","start":0.2,"end":0.4}]"#)?
+    append_words(mut out, r#"[{"text":""},{"text":"bạn."}]"#)?
+    assert out == "Xin chào bạn."
+}
+
+test "live words settle and the rest is replaced" {
+    let sure = ""
+    assert read_events(r#"[{"type":"partial","open":[{"text":"Xin"}],"tail":[{"text":"chao..."}]}]"#, mut sure)? == "Xin chao"
+    assert sure.is_empty()
+    assert read_events(r#"[{"type":"commit","words":[{"text":"Xin"},{"text":"chào."}]},{"type":"partial","open":[],"tail":[{"text":"Các"}]}]"#, mut sure)? == "Xin chào. Các"
+    assert sure == "Xin chào."
+}

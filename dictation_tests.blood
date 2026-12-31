@@ -1,0 +1,161 @@
+namespace bloodvox.dictation
+
+/// One shortcut, ⌥ Space, that belongs to `f`.
+priv fn fresh(f: Feature) -> PushToTalk {
+    let hotkeys = Hotkeys {}
+    hotkeys.assign(f, .Some(Hotkey { alt: true, code: SPACE }))
+    PushToTalk { hotkeys }
+}
+const NONE: [bool; 4] = [false; 4]
+const ALT: [bool; 4] = [false, true, false, false]
+const ALT_SHIFT: [bool; 4] = [false, true, true, false]
+const CONTROL: [bool; 4] = [true, false, false, false]
+priv fn code(c: u16, state: KeyState) -> KeyEvent { KeyEvent { key: .Code(c), state } }
+
+test "hold: press starts, release stops, and both are swallowed" {
+    let p = fresh(.Hold)
+    p.hold(ALT)
+    assert p.suppresses(code(SPACE, .Down))
+    assert p.on_key(code(SPACE, .Down)) == .Some(.Start { by: .Hold })
+    assert p.suppresses(code(SPACE, .Down))
+    assert p.on_key(code(SPACE, .Down)) == .None
+    assert p.suppresses(code(SPACE, .Up))
+    assert p.on_key(code(SPACE, .Up)) == .Some(.Stop)
+    assert p.state == .Busy
+}
+
+test "a plain space reaches the app, and extra modifiers do not break the shortcut" {
+    let p = fresh(.Hold)
+    assert !p.suppresses(code(SPACE, .Down))
+    assert p.on_key(code(SPACE, .Down)) == .None
+    let _ = p.on_key(code(SPACE, .Up))
+    p.hold(ALT_SHIFT)
+    assert p.on_key(code(SPACE, .Down)) == .Some(.Start { by: .Hold })
+}
+
+test "releasing the modifier first still stops" {
+    let p = fresh(.Hold)
+    p.hold(ALT)
+    let _ = p.on_key(code(SPACE, .Down))
+    p.hold(NONE)
+    assert p.suppresses(code(SPACE, .Up))
+    assert p.on_key(code(SPACE, .Up)) == .Some(.Stop)
+}
+
+test "toggle: the second press stops" {
+    let p = fresh(.Toggle)
+    p.hold(ALT)
+    assert p.on_key(code(SPACE, .Down)) == .Some(.Start { by: .Toggle })
+    assert p.on_key(code(SPACE, .Up)) == .None
+    assert p.on_key(code(SPACE, .Down)) == .Some(.Stop)
+}
+
+test "a busy app ignores the shortcut until it completes" {
+    let p = fresh(.Hold)
+    p.hold(ALT)
+    let _ = p.on_key(code(SPACE, .Down))
+    let _ = p.on_key(code(SPACE, .Up))
+    assert !p.suppresses(code(SPACE, .Down))
+    assert p.on_key(code(SPACE, .Down)) == .None
+    let _ = p.on_key(code(SPACE, .Up))
+    p.complete()
+    assert p.on_key(code(SPACE, .Down)) == .Some(.Start { by: .Hold })
+}
+
+test "escape and a lost keyboard cancel only while listening" {
+    let p = fresh(.Hold)
+    assert !p.suppresses(code(ESCAPE, .Down))
+    assert p.on_key(code(ESCAPE, .Down)) == .None
+    p.hold(ALT)
+    let _ = p.on_key(code(SPACE, .Down))
+    assert p.suppresses(code(ESCAPE, .Down))
+    assert p.on_key(code(ESCAPE, .Down)) == .Some(.Cancel)
+    assert p.on_key(code(SPACE, .Up)) == .None
+    let _ = p.on_key(code(SPACE, .Down))
+    assert p.on_key(KeyEvent { key: .Reset }) == .Some(.Cancel)
+    assert p.on_key(KeyEvent { key: .Reset }) == .None
+}
+
+test "recording takes a usable combination without starting a dictation" {
+    let p = fresh(.Hold)
+    assert p.start_recording(.Hold)
+    assert p.suppresses(code(2, .Down))
+    assert p.on_key(code(2, .Down)) == .None
+    p.hold(CONTROL)
+    assert p.on_key(code(2, .Down)) == .Some(.Recorded)
+    assert p.hotkeys.hold == .Some(Hotkey { control: true, code: 2 })
+    assert p.suppresses(code(2, .Down))
+    assert p.on_key(code(2, .Down)) == .None
+    assert p.suppresses(code(2, .Up))
+    assert p.on_key(code(2, .Up)) == .None
+    assert p.on_key(code(2, .Down)) == .Some(.Start { by: .Hold })
+}
+
+test "escape keeps the old shortcut" {
+    let p = fresh(.Hold)
+    let _ = p.start_recording(.Hold)
+    assert p.on_key(code(ESCAPE, .Down)) == .Some(.Recorded)
+    assert p.hotkeys.hold == .Some(Hotkey { alt: true, code: SPACE }) && p.recording is .None
+}
+
+test "shortcuts are named by key" {
+    assert Hotkey { control: true, alt: true, code: BACKQUOTE }.label() == "⌃⌥ `"
+    assert Hotkey { code: 96 }.label() == "F5" && Hotkey { code: 96 }.is_usable()
+    assert key_name(37) == "L" && key_name(46) == "M" && key_name(9) == "V" && key_name(SPACE) == "Space"
+    assert !Hotkey { code: 0 }.is_usable() && !Hotkey { alt: true, code: 51 }.is_usable()
+}
+
+priv fn all_three() -> PushToTalk { PushToTalk { hotkeys: Hotkeys.standard() } }
+
+test "each feature answers only to its own key" {
+    let p = all_three()
+    p.hold(ALT)
+    assert p.on_key(code(BACKQUOTE, .Down)) == .Some(.Start { by: .Hold })
+    assert p.on_key(code(BACKQUOTE, .Up)) == .Some(.Stop)
+    p.complete()
+    assert p.on_key(code(ONE, .Down)) == .Some(.Start { by: .Toggle })
+    assert p.on_key(code(ONE, .Up)) == .None
+    assert p.on_key(code(BACKQUOTE, .Down)) == .None
+    assert p.on_key(code(BACKQUOTE, .Up)) == .None
+    assert p.on_key(code(ONE, .Down)) == .Some(.Stop)
+    let _ = p.on_key(code(ONE, .Up))
+    p.complete()
+    assert p.suppresses(code(TWO, .Down))
+    assert p.on_key(code(TWO, .Down)) == .Some(.Meeting)
+    assert p.state == .Idle
+}
+
+test "another shortcut pressed during a hold does not lose the release" {
+    let p = all_three()
+    p.hold(ALT)
+    let _ = p.on_key(code(BACKQUOTE, .Down))
+    assert p.on_key(code(ONE, .Down)) == .None
+    assert p.on_key(code(ONE, .Up)) == .None
+    assert p.on_key(code(BACKQUOTE, .Up)) == .Some(.Stop)
+}
+
+test "a meeting keeps the microphone to itself" {
+    let p = all_three()
+    p.hold(ALT)
+    p.in_meeting = true
+    assert !p.suppresses(code(ONE, .Down))
+    assert p.on_key(code(ONE, .Down)) == .None
+    let _ = p.on_key(code(ONE, .Up))
+    assert p.on_key(code(TWO, .Down)) == .Some(.Meeting)
+}
+
+test "the shortcut with more modifiers wins on the same key" {
+    let p = all_three()
+    p.hotkeys.assign(.Hold, .Some(Hotkey { alt: true, shift: true, code: ONE }))
+    p.hold(ALT_SHIFT)
+    assert p.on_key(code(ONE, .Down)) == .Some(.Start { by: .Hold })
+}
+
+test "a combination cannot serve two features" {
+    let p = all_three()
+    let _ = p.start_recording(.Hold)
+    p.hold(ALT)
+    assert p.on_key(code(ONE, .Down)) == .Some(.Taken { by: .Toggle })
+    assert p.recording == .Some(.Hold)
+    assert p.on_key(code(BACKQUOTE, .Down)) == .Some(.Recorded)
+}

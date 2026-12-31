@@ -1,0 +1,70 @@
+/// `keytest`: presses keys by itself and checks, through the real window loop, that the listener
+/// serves each feature with its own shortcut and records a new one. Also opens an audio queue without
+/// starting it, so nothing is recorded. The program that runs it needs the Accessibility permission.
+namespace bloodvox.tools.keytest
+
+struct Probe { keys: bloodvox.keyboard.Keyboard, bell: bloodvox.wake.Bell, step: u64 = 0, seen: Vec<bloodvox.dictation.Action> = [] }
+
+/// F13: no app reacts to it if the listener misses it.
+const F13: u16 = 105
+const F14: u16 = 107
+const F15: u16 = 113
+const F5: u16 = 96
+
+/// Option, as the flag that a real keyboard event carries.
+const OPTION: u64 = 0x8_0000
+
+/// ⌥ F13 to hold, ⌥ F14 to press twice, ⌥ F15 for a meeting.
+priv fn keys() -> bloodvox.dictation.Hotkeys {
+    bloodvox.dictation.Hotkeys { hold: .Some(.{ alt: true, code: F13 }), toggle: .Some(.{ alt: true, code: F14 }), meeting: .Some(.{ alt: true, code: F15 }) }
+}
+
+/// Presses and releases Option and `code`.
+priv fn tap(code: u16) needs { bloodvox.mac.Sys } { press(58, true, OPTION); press(code, true, OPTION); press(code, false, OPTION); press(58, false, 0) }
+
+priv fn press(code: u16, down: bool, flags: u64) needs { bloodvox.mac.Sys } {
+    let .Some(e) = bloodvox.mac.Sys.key_event(0, code, down) else { return }
+    defer bloodvox.mac.Sys.cf_release(e)
+    bloodvox.mac.Sys.set_flags(e, flags)
+    bloodvox.mac.Sys.post(1, e)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, bloodvox.mac.Sys, bloodvox.wake.Socket } {
+        let bell = bloodvox.wake.Bell.new()
+        let p = Probe { bell, keys: bloodvox.keyboard.Keyboard.new(keys(), bell) }
+        if !p.keys.listen() { std.sys.Stdio.eprintln("keytest: no Accessibility permission"); return 2 }
+        let r = ui.app.Runner.open<bloodvox.app.Win, u64>()
+        defer r.close()
+        while r.next(
+            mut p,
+            { p, mut sh => {
+                sh.window(.Main, "keytest", 200.0, 80.0)
+                sh.fd(p.bell.ear, 1)
+                sh.every("step", std.time.millis(200), 0)
+            } },
+            { _w, _p, mut v => v.text("t", "Testing the keyboard", ui.StyleId.none()) },
+            { mut p, move m, mut cmds => {
+                let _ = p.bell.hush()
+                for a in p.keys.take() { p.seen.push(a) }
+                if m == 0 {
+                    p.step += 1
+                    if p.step == 2 { press(58, true, OPTION); press(F13, true, OPTION) }
+                    if p.step == 4 { press(F13, false, OPTION); press(58, false, 0) }
+                    if p.step == 6 { p.keys.complete(); tap(F14) }
+                    if p.step == 8 { tap(F14) }
+                    if p.step == 10 { p.keys.complete(); tap(F15) }
+                    if p.step == 12 { let _ = p.keys.record(.Hold); press(F5, true, 0) }
+                    if p.step == 14 { press(F5, false, 0) }
+                    if p.step == 16 { cmds.quit() }
+                }
+            } },
+        ) {}
+        std.sys.Stdio.eprintln("keytest: saw ${p.seen}")
+        let mic = bloodvox.mic.can_open()
+        std.sys.Stdio.eprintln("keytest: audio queue opens: $mic")
+        let want: [bloodvox.dictation.Action; 6] = [.Start { by: .Hold }, .Stop, .Start { by: .Toggle }, .Stop, .Meeting, .Recorded]
+        let keys = p.seen.view_of() == want && p.keys.hotkeys().hold == .Some(.{ code: F5 })
+        if keys && mic { 0 } else { 1 }
+    }
+}

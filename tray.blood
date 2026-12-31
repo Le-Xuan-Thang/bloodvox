@@ -1,0 +1,44 @@
+/// The menu bar icon, which keeps the app within reach while its window is closed.
+namespace bloodvox.tray
+
+/// What a menu item tells the window loop through `bloodvox.wake.Bell`.
+pub const DICTATE: u8 = 2
+pub const MEETING: u8 = 3
+pub const OPEN: u8 = 4
+pub const QUIT: u8 = 5
+
+const ITEMS: [(str, u8); 4] = [("Start or Stop Dictation", DICTATE), ("Start or End Meeting", MEETING), ("Open Bloodvox", OPEN), ("Quit Bloodvox", QUIT)]
+
+/// Adds the icon and its menu, for the life of the app. Call once, after a window has opened.
+pub fn show(bell: bloodvox.wake.Bell) needs { bloodvox.mac.Sys } {
+    let kind = bloodvox.mac.Sys.class_new(bloodvox.mac.Sys.object_class(), c"BloodvoxMenuTarget", 0)
+    let chosen = bloodvox.mac.Sys.selector(c"bloodvoxChosen:")
+    let _ = bloodvox.mac.Sys.class_method(kind, chosen, bloodvox.mac.Sys.on_menu_symbol(), c"v@:@")
+    bloodvox.mac.Sys.class_ready(kind)
+    let target = bloodvox.mac.Sys.make(kind)
+    let menu = bloodvox.mac.Sys.make(bloodvox.mac.Sys.menu_class())
+    let .Some(none) = bloodvox.mac.string("") else { return }
+    defer bloodvox.mac.Sys.cf_release(none)
+    for (title, tells) in ITEMS {
+        let .Some(words) = bloodvox.mac.string(title) else { continue }
+        defer bloodvox.mac.Sys.cf_release(words)
+        let item = bloodvox.mac.Sys.menu_add(menu, words, chosen, none)
+        bloodvox.mac.Sys.set_target(item, target)
+        // The callback gets only the item, so its tag carries the bell too.
+        bloodvox.mac.Sys.set_tag(item, bell.hand.to_i64() * 256 + tells.to_i64())
+    }
+    let icon = bloodvox.mac.Sys.retain(bloodvox.mac.Sys.status_item(bloodvox.mac.Sys.status_bar(bloodvox.mac.Sys.status_bar_class()), -1.0))
+    let button = bloodvox.mac.Sys.status_button(icon)
+    let .Some(name) = bloodvox.mac.string("waveform") else { return }
+    defer bloodvox.mac.Sys.cf_release(name)
+    let .Some(label) = bloodvox.mac.string("Bloodvox") else { return }
+    defer bloodvox.mac.Sys.cf_release(label)
+    if bloodvox.mac.Sys.symbol_image(bloodvox.mac.Sys.image_class(), name, label) is .Some(image) { bloodvox.mac.Sys.set_image(button, image) } else { bloodvox.mac.Sys.set_title(button, label) }
+    bloodvox.mac.Sys.set_menu(icon, menu)
+}
+
+@c_fn("bloodvox_on_menu")
+pub fn on_menu(_target: u64, _name: u64, item: bloodvox.mac.Ref) needs { bloodvox.mac.Sys, bloodvox.wake.Socket } {
+    let tag = bloodvox.mac.Sys.tag(item)
+    bloodvox.wake.Bell { ear: -1, hand: (tag / 256).to_i32() }.tell((tag % 256).to_u8())
+}

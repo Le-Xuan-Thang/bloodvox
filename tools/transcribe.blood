@@ -1,0 +1,25 @@
+/// `transcribe MODELS LANGUAGE WAV...`: prints milliseconds and text for 16 kHz mono 16-bit WAV files.
+/// LANGUAGE is a code such as `vi`, or a list such as `en,vi` to detect it.
+namespace bloodvox.tools.transcribe
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, bloodvox.asr.Tiny } {
+        let args = std.os.args()
+        try {
+            let engine = bloodvox.asr.Engine.open(args[0], args[0], 6)?
+            defer bloodvox.asr.Engine.close(move engine)
+            let one = !args[1].contains(",")
+            for i in 2..args.len() {
+                let pcm = bloodvox.audio.wav_samples(std.sys.Fs.read(args[i])?)
+                let t0 = std.perf.now_ns()
+                let text = engine.transcribe(pcm, if one { args[1] } else { "auto" }, args[1])?
+                let ms = (std.perf.now_ns() - t0) / 1_000_000
+                std.sys.Stdio.write_out("$ms\t${args[i]}\t$text\n")?
+            }
+            0
+        } catch {
+            bloodvox.asr.AsrError { what } => { std.sys.Stdio.eprintln("transcribe: $what"); 1 }
+            _ => { std.sys.Stdio.eprintln("transcribe: cannot read a file"); 1 }
+        }
+    }
+}

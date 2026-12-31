@@ -1,0 +1,25 @@
+/// `modeltest MINE CODE URL WAV`: downloads the pack for CODE into the folder MINE, loads it, then
+/// sends WAV to the server at URL. Needs the network and a running server, so it is not a unit test.
+namespace bloodvox.tools.modeltest
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, bloodvox.asr.Tiny } {
+        let args = std.os.args()
+        try {
+            let .Some(ix) = bloodvox.models.pack_for(args[1]) else { return 2 }
+            let pcm = bloodvox.audio.wav_samples(std.sys.Fs.read(args[3])?)
+            bloodvox.models.fetch(args[0], ix, || false)?
+            let engine = bloodvox.asr.Engine.open("models", args[0], 6)?
+            defer bloodvox.asr.Engine.close(move engine)
+            std.sys.Stdio.write_out("${args[1]} pack: ${engine.transcribe(pcm, args[1], "")?}\n")?
+            std.sys.Stdio.write_out("detected: ${engine.transcribe(pcm, "auto", "en,vi,${args[1]}")?}\n")?
+            let server = bloodvox.server.Server { url: args[2].clone(), model: "" }
+            std.sys.Stdio.write_out("server: ${server.transcribe(pcm, "vi")?}\n")?
+            0
+        } catch {
+            bloodvox.asr.AsrError { what } => { std.sys.Stdio.eprintln("modeltest: $what"); 1 }
+            bloodvox.models.FetchError { what } => { std.sys.Stdio.eprintln("modeltest: $what"); 1 }
+            _ => { std.sys.Stdio.eprintln("modeltest: a file or program failed"); 1 }
+        }
+    }
+}

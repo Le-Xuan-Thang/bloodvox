@@ -1,0 +1,548 @@
+/// What the windows show and what each message asks for. No macOS calls here: `bloodvox`
+/// carries out the work.
+namespace bloodvox.app
+
+@derive(Copy, Eq, Show) pub enum Win { Main, Pill }
+
+/// What the app is doing.
+@derive(Copy, Eq, Show) pub enum Phase { Loading, NeedsPermission, Ready, Listening, Writing }
+
+@derive(Copy, Eq, Show) pub enum Tab { Dictate, Meeting, Models, Shortcuts, Settings, Help }
+const TABS: [Tab; 6] = [.Dictate, .Meeting, .Models, .Shortcuts, .Settings, .Help]
+
+/// A place outside the app.
+@derive(Copy, Eq, Show) pub enum Link { Source, Guide, Report, Release, Accessibility, Microphone }
+
+pub enum Msg {
+    Tick, Closed, Quit
+    Go { tab: Tab }
+    OpenLanguages, SetLanguage { choice: u64 }, SetInsert { typed: bool }, SetLive { on: bool }, SetLook { light: bool }
+    Ask, CopyLast
+    Change { feature: bloodvox.dictation.Feature }, KeepOld, Clear { feature: bloodvox.dictation.Feature }, ResetShortcuts
+    MeetingStart, MeetingPause, MeetingResume, MeetingEnd, ShowFiles
+    SetEngine { own: bool }, EditUrl { change: ui.FieldChange }, EditModel { change: ui.FieldChange }, TestServer
+    Download { pack: u64 }, StopDownload, Remove { pack: u64 }
+    Open { link: Link }, LookForUpdate, SetUpdates { on: bool }
+}
+
+pub struct App {
+    tab: Tab = .Dictate
+    phase: Phase = .Loading
+    problem: str = ""
+    last: str = ""
+    /// Whether to show words while they are being spoken.
+    live: bool = false
+    /// The words so far, when they cannot go to the cursor and the pill shows them instead.
+    heard: str = ""
+    last_ms: u64 = 0
+    level: f32 = 0.0
+    seconds: f32 = 0.0
+    language: str = "auto"
+    languages_open: bool = false
+    engine: bloodvox.settings.Engine = .TinyAsr
+    server_url: ui.TextField = ui.TextField {}
+    server_model: ui.TextField = ui.TextField {}
+    /// What the last test of the server said.
+    server_note: str = ""
+    /// Which of `bloodvox.models.PACKS` can be used now.
+    installed: Vec<bool> = []
+    downloading: Option<u64> = .None
+    /// Compressed bytes received so far.
+    received: u64 = 0
+    download_note: str = ""
+    insert: bloodvox.settings.Insert = .Paste
+    look: bloodvox.settings.Look = .Dark
+    hotkeys: bloodvox.dictation.Hotkeys = bloodvox.dictation.Hotkeys.standard()
+    /// What started the current dictation.
+    active: bloodvox.dictation.Feature = .Hold
+    /// The feature that waits for the user to press a new shortcut.
+    recording: Option<bloodvox.dictation.Feature> = .None
+    /// Why the pressed combination was refused.
+    refused: str = ""
+    /// Whether to look for a new version by itself.
+    updates: bool = true
+    /// The newer version that can be downloaded, or empty.
+    newest: str = ""
+    /// What the last look for one found otherwise.
+    update_note: str = ""
+    meeting: bloodvox.meeting.Meeting = bloodvox.meeting.Meeting {}
+    window_open: bool = true
+    /// Width of the main display in points.
+    screen_w: f32 = 1500.0
+    /// Readable when there is news.
+    wake_fd: i32 = -1
+}
+
+const WIDTH: f32 = 780.0
+const HEIGHT: f32 = 600.0
+const SIDE: f32 = 190.0
+
+pub const VERSION: str = "0.1.0"
+/// The project on GitHub.
+pub const REPO: str = "Le-Xuan-Thang/bloodvox"
+
+pub fn address(link: Link) -> str {
+    match link {
+        .Source => "https://github.com/$REPO"
+        .Guide => "https://github.com/$REPO#readme"
+        .Report => "https://github.com/$REPO/issues/new/choose"
+        .Release => "https://github.com/$REPO/releases/latest"
+        .Accessibility => "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        .Microphone => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+    }
+}
+
+pub fn feature_name(f: bloodvox.dictation.Feature) -> str {
+    match f { .Hold => "Hold to talk", .Toggle => "Press to start and stop", .Meeting => "Meeting" }
+}
+
+priv fn feature_help(f: bloodvox.dictation.Feature) -> str {
+    match f {
+        .Hold => "Keep the keys down while you speak. Release to type."
+        .Toggle => "Press once to start, again to type. For longer text."
+        .Meeting => "Press to start a meeting, again to end it."
+    }
+}
+
+pub fn App.headline(a: App) -> str {
+    match a.phase {
+        .Loading => if a.problem.is_empty() { "Loading speech model…" } else { "Speech model unavailable" }
+        .NeedsPermission => "Allow Accessibility"
+        .Ready => if a.meeting.is_open() { "Meeting in progress" } else { "Ready" }
+        .Listening => "Listening"
+        .Writing => "Writing…"
+    }
+}
+
+pub fn App.hint(a: App) -> str {
+    if !a.problem.is_empty() { return a.problem.clone() }
+    match a.phase {
+        .NeedsPermission => return "Bloodvox needs it to see the shortcuts and type for you."
+        .Listening => return if a.active == .Hold { "Release to type, Esc to cancel" } else { "Press again to type, Esc to cancel" }
+        _ => {}
+    }
+    if a.meeting.is_open() { return "Dictation is back when the meeting ends." }
+    a.how()
+}
+
+/// How to dictate with the current shortcuts.
+priv fn App.how(a: App) -> str {
+    match a.hotkeys.hold {
+        .Some(h) => match a.hotkeys.toggle {
+            .Some(t) => "Hold ${h.label()}, or press ${t.label()}, and speak"
+            .None => "Hold ${h.label()} and speak"
+        }
+        .None => match a.hotkeys.toggle {
+            .Some(t) => "Press ${t.label()} and speak"
+            .None => "Set a shortcut on the Shortcuts page to dictate."
+        }
+    }
+}
+
+/// `m:ss`
+pub fn clock(seconds: f32) -> str {
+    let s = seconds.to_u64()
+    let rest = s % 60
+    if rest < 10 { "${s / 60}:0$rest" } else { "${s / 60}:$rest" }
+}
+
+/// The kit's name for the chosen look.
+priv fn App.scheme(a: App) -> ui.tokens.Theme { if a.look == .Light { .Light } else { .Dark } }
+priv fn App.colors(a: App) -> ui.Theme { if a.look == .Light { ui.Theme.light() } else { ui.Theme.dark() } }
+
+/// The styles every page shares.
+@derive(Copy) struct Pen { title: ui.StyleId, body: ui.StyleId, muted: ui.StyleId, keys: ui.StyleId, group: ui.StyleId, chip: ui.StyleId, theme: ui.tokens.Theme }
+
+pub fn draw(w: Win, a: App, mut v: ui.View<Msg>) {
+    match w { .Main => draw_main(a, mut v), .Pill => draw_pill(a, mut v) }
+}
+
+priv fn tab_name(t: Tab) -> (str, str) {
+    match t {
+        .Dictate => ("Dictation", "mic")
+        .Meeting => ("Meeting", "person.2")
+        .Models => ("Models", "cpu")
+        .Shortcuts => ("Shortcuts", "keyboard")
+        .Settings => ("Settings", "gearshape")
+        .Help => ("Help", "questionmark.circle")
+    }
+}
+
+priv fn draw_main(a: App, mut v: ui.View<Msg>) {
+    let t = a.colors()
+    let pen = Pen {
+        title: v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt: 22.0 } })
+        body: v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt: 13.0 } })
+        muted: v.style(ui.Style { color: .Some(t.muted), font: ui.Font { size_pt: 12.0 } })
+        keys: v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt: 15.0 } })
+        group: v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(16.0, 4.0) })
+        chip: v.style(ui.Style { bg: .Some(t.bg), border: .Some(t.border), border_w: 1.0, radius: 7.0 })
+        theme: a.scheme()
+    }
+    let root = v.style(ui.Style { bg: .Some(t.bg) })
+    let side = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 10.0, top: 48.0, right: 10.0, bottom: 16.0 } })
+    let page = v.style(ui.Style { pad: ui.Insets { left: 28.0, top: 40.0, right: 28.0, bottom: 28.0 } })
+    v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        v.col("side", ui.Box { w: .Fixed(SIDE), h: .Fill, gap: 2.0, style: side }) { mut v =>
+            for i in 0..TABS.len() { draw_tab(TABS[i], a.tab == TABS[i], i, t, mut v) }
+            if !a.newest.is_empty() {
+                v.col("space", ui.Box { h: .Fill }) { mut _v => }
+                draw_item(TABS.len(), "Update to ${a.newest}", "arrow.down.circle.fill", t.accent, false, t, mut v, .Open(.Release))
+            }
+        }
+        v.scroll("page", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
+            match a.tab {
+                .Dictate => draw_dictate(a, pen, mut v)
+                .Meeting => draw_meeting(a, pen, mut v)
+                .Models => draw_models(a, pen, mut v)
+                .Shortcuts => draw_shortcuts(a, pen, mut v)
+                .Settings => draw_settings(a, pen, mut v)
+                .Help => draw_help(a, pen, mut v)
+            }
+        }
+    }
+}
+
+priv fn draw_tab(tab: Tab, on: bool, ix: u64, t: ui.Theme, mut v: ui.View<Msg>) {
+    let (name, symbol) = tab_name(tab)
+    draw_item(ix, name, symbol, if on { t.text } else { t.muted }, on, t, mut v, .Go(tab))
+}
+
+/// One line of the sidebar.
+priv fn draw_item(ix: u64, name: str, symbol: str, ink: ui.Color, on: bool, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+    let item = v.style(ui.Style { bg: .Some(if on { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), color: .Some(ink), radius: 7.0, font: ui.Font { size_pt: 13.0 }, pad: ui.Insets { left: 36.0, top: 8.0, right: 8.0, bottom: 8.0 } })
+    v.stack_ix(ix, ui.Box { h: .Fixed(34.0) }) { mut v =>
+        v.button_box("go", name, .Fill, .Fill, item, move msg)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.row("icon", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 11.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            v.system_symbol("symbol", symbol, 16.0, 13.0, 1, .Color { color: ink })
+        }
+    }
+}
+
+priv fn draw_heading(title: str, words: str, pen: Pen, mut v: ui.View<Msg>) {
+    v.col("heading", ui.Box { gap: 4.0 }) { mut v =>
+        v.text("title", title, pen.title)
+        v.text("words", words, pen.muted)
+    }
+}
+
+/// One setting: what it is on the left, its control on the right.
+priv fn draw_row(ix: u64, name: str, help: str, pen: Pen, mut v: ui.View<Msg>, control: |mut ui.View<Msg>| -> ()) {
+    v.col_ix(ix, ui.Box {}) { mut v =>
+        if ix > 0 { ui.kit.divider_h(mut v, "line", pen.theme) }
+        v.row("row", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(0.0, 11.0) }) { mut v =>
+            v.col("about", ui.Box { gap: 3.0 }) { mut v =>
+                v.text("name", name, pen.body)
+                if !help.is_empty() { v.text("help", help, pen.muted) }
+            }
+            control(mut v)
+        }
+    }
+}
+
+priv fn draw_ask(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    if a.phase == .NeedsPermission {
+        ui.kit.button(mut v, "ask", "Ask macOS for permission", ui.kit.ButtonStyle { kind: .Primary }, pen.theme, .Ask)
+    }
+}
+
+/// The languages to choose from, after `auto`.
+pub fn App.languages(a: App) -> Vec<bloodvox.models.Language> { bloodvox.models.languages(a.installed) }
+
+priv fn draw_dictate(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    draw_heading(a.headline(), a.hint(), pen, mut v)
+    draw_ask(a, pen, mut v)
+    let names: Vec<str> = ["Detect automatically"]
+    let at: u64 = 0
+    for l in a.languages() { names.push(l.name.clone()); if l.code == a.language { at = names.len() - 1 } }
+    v.col("language", ui.Box { style: pen.group }) { mut v =>
+        draw_row(0, "Spoken language", if a.engine == .Server { "Sent to your server as a hint." } else { "Choosing one is more reliable. Add more on the Models page." }, pen, mut v) { mut v =>
+            v.col("pick", ui.Box { w: .Fixed(190.0) }) { mut v =>
+                ui.kit.select(mut v, "list", "Language", names, .Some(at), a.languages_open, pen.theme, .OpenLanguages) { i => Msg.SetLanguage(i) }
+            }
+        }
+    }
+    v.col("live", ui.Box { style: pen.group }) { mut v =>
+        draw_row(0, "Live text", "Words appear at the cursor while you speak and correct themselves. Typing or clicking stops it.", pen, mut v) { mut v =>
+            ui.kit.segments(mut v, "pick", ["Off", "On"], if a.live { 1 } else { 0 }, 130.0, pen.theme) { i => Msg.SetLive(i == 1) }
+        }
+    }
+    if a.last.is_empty() { return }
+    v.col("last", ui.Box { gap: 8.0, style: pen.group, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
+        v.row("top", ui.Box { align: .Center }) { mut v =>
+            v.col("grow", ui.Box {}) { mut v => v.text("label", "Last dictation, ${a.last_ms} ms", pen.muted) }
+            ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .CopyLast)
+        }
+        v.text("text", a.last, pen.body)
+    }
+}
+
+priv fn draw_models(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    draw_heading("Models", "What turns your speech into text.", pen, mut v)
+    v.col("engine", ui.Box { style: pen.group }) { mut v =>
+        draw_row(0, "Recognize speech with", if a.engine == .Server { "Every recording goes to the address below." } else { "TinyASR runs on this Mac and works offline." }, pen, mut v) { mut v =>
+            ui.kit.segments(mut v, "pick", ["This Mac", "My server"], if a.engine == .Server { 1 } else { 0 }, 200.0, pen.theme) { i => Msg.SetEngine(i == 1) }
+        }
+    }
+    if a.engine == .Server { draw_server(a, pen, mut v) } else { draw_packs(a, pen, mut v) }
+}
+
+priv fn draw_server(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    v.col("server", ui.Box { gap: 10.0, style: pen.group, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
+        v.text("url-label", "Address", pen.muted)
+        ui.kit.field(mut v, "url", "http://127.0.0.1:8000/v1", a.server_url, pen.theme) { move c => Msg.EditUrl { change: move c } }
+        v.text("model-label", "Model name, if your server needs one", pen.muted)
+        ui.kit.field(mut v, "model", "whisper-1", a.server_model, pen.theme) { move c => Msg.EditModel { change: move c } }
+        v.row("try", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "test", "Test connection", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .TestServer)
+            v.col("grow", ui.Box {}) { mut v => v.text("note", a.server_note, pen.muted) }
+        }
+    }
+    v.text("which", "Works with any server that has OpenAI's /v1/audio/transcriptions, such as whisper.cpp, faster-whisper, vLLM or LocalAI. Run any model you like there.", pen.muted)
+}
+
+priv fn draw_packs(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    let note = if !a.download_note.is_empty() { a.download_note.clone() } else { "Language packs. Each is downloaded once and then works offline." }
+    v.text("packs-note", note, pen.muted)
+    v.col("packs", ui.Box { style: pen.group }) { mut v =>
+        for i in 0..bloodvox.models.PACKS.len() {
+            let p = bloodvox.models.PACKS[i]
+            let have = i < a.installed.len() && a.installed[i]
+            let coming = a.downloading == .Some(i)
+            let help = if i < bloodvox.models.BUILT_IN { "Included" } else if coming { "${a.received / 1_000_000} of ${p.mb} MB" } else if have { "Installed" } else { "${p.mb} MB" }
+            draw_row(i, p.names, help, pen, mut v) { mut v =>
+                if coming {
+                    ui.kit.progress_bar(mut v, "bar", a.received.to_f32() / (p.mb * 1_000_000).to_f32(), 90.0, pen.theme)
+                    ui.kit.button(mut v, "stop", "Cancel", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .StopDownload)
+                } else if have && i >= bloodvox.models.BUILT_IN {
+                    ui.kit.button(mut v, "remove", "Remove", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, pen.theme, .Remove(i))
+                } else if !have {
+                    ui.kit.button(mut v, "get", "Download", ui.kit.ButtonStyle { size: .Sm, disabled: a.downloading is .Some(_) }, pen.theme, .Download(i))
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_shortcuts(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    let words = if !a.refused.is_empty() { a.refused.clone() } else if a.recording is .Some(_) { "Press the new keys with ⌃, ⌥ or ⌘, or F1 to F12. Esc keeps the old ones." } else { "Each function has its own keys, and they work in every app." }
+    draw_heading("Shortcuts", words, pen, mut v)
+    draw_ask(a, pen, mut v)
+    let free = a.phase == .Ready && !a.meeting.is_open()
+    v.col("keys", ui.Box { style: pen.group }) { mut v =>
+        for i in 0..bloodvox.dictation.FEATURES.len() {
+            let f = bloodvox.dictation.FEATURES[i]
+            let waits = a.recording == .Some(f)
+            draw_row(i, feature_name(f), feature_help(f), pen, mut v) { mut v =>
+                let keys = if waits { "Press keys…" } else if a.hotkeys.of(f) is .Some(h) { h.label() } else { "Off" }
+                v.row("keys", ui.Box { w: .Hug, pad: ui.Insets.xy(10.0, 5.0), style: pen.chip }) { mut v => v.text("label", keys, pen.keys) }
+                if waits {
+                    ui.kit.button(mut v, "keep", "Cancel", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .KeepOld)
+                } else {
+                    ui.kit.button(mut v, "change", "Change", ui.kit.ButtonStyle { size: .Sm, disabled: !free }, pen.theme, .Change(f))
+                    if a.hotkeys.of(f) is .Some(_) {
+                        ui.kit.button(mut v, "clear", "Turn off", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost, disabled: !free }, pen.theme, .Clear(f))
+                    }
+                }
+            }
+        }
+    }
+    if a.hotkeys != bloodvox.dictation.Hotkeys.standard() {
+        ui.kit.button(mut v, "reset", "Restore default shortcuts", ui.kit.ButtonStyle { size: .Sm, disabled: !free }, pen.theme, .ResetShortcuts)
+    }
+}
+
+/// The view shows this many passages; the file has them all.
+const SHOWN: u64 = 40
+
+priv fn draw_meeting(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    let m = a.meeting
+    let time = bloodvox.meeting.offset(m.heard)
+    let title = match m.status { .Idle => "Meeting", .Live => "Recording  $time", .Paused => "Paused  $time", .Ending => "Finishing…", .Ended => "Meeting ended  $time" }
+    let words = if !a.problem.is_empty() { a.problem.clone() } else {
+        match m.status {
+            .Idle => "Writes down a long conversation until you end it. The sound is never saved, only the text."
+            _ => if m.lines.is_empty() { "The transcript is saved after every sentence." } else { "Saved as ${m.name}.txt" }
+        }
+    }
+    draw_heading(title, words, pen, mut v)
+    v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+        match m.status {
+            .Live => {
+                ui.kit.button(mut v, "pause", "Pause", ui.kit.ButtonStyle {}, pen.theme, .MeetingPause)
+                ui.kit.button(mut v, "end", "End meeting", ui.kit.ButtonStyle { kind: .Primary }, pen.theme, .MeetingEnd)
+            }
+            .Paused => {
+                ui.kit.button(mut v, "resume", "Resume", ui.kit.ButtonStyle {}, pen.theme, .MeetingResume)
+                ui.kit.button(mut v, "end", "End meeting", ui.kit.ButtonStyle { kind: .Primary }, pen.theme, .MeetingEnd)
+            }
+            .Ending => {}
+            _ => ui.kit.button(mut v, "start", "Start meeting", ui.kit.ButtonStyle { kind: .Primary, disabled: a.phase != .Ready && a.phase != .NeedsPermission }, pen.theme, .MeetingStart)
+        }
+        if m.status != .Live { ui.kit.button(mut v, "files", "Show files", ui.kit.ButtonStyle {}, pen.theme, .ShowFiles) }
+    }
+    if m.lines.is_empty() { return }
+    v.col("transcript", ui.Box { gap: 12.0, style: pen.group, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
+        v.text("order", if m.lines.len() > SHOWN { "Newest first. Earlier passages are in the file." } else { "Newest first" }, pen.muted)
+        for i in 0..std.num.min(m.lines.len(), SHOWN) {
+            let at = m.lines.len() - 1 - i
+            v.col_ix(at, ui.Box { gap: 2.0 }) { mut v =>
+                v.text("at", bloodvox.meeting.offset(m.lines[at].at), pen.muted)
+                v.text("text", m.lines[at].text, pen.body)
+            }
+        }
+    }
+}
+
+priv fn draw_settings(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    draw_heading("Settings", if a.problem.is_empty() { "Changes are saved as you make them." } else { a.problem.clone() }, pen, mut v)
+    v.col("general", ui.Box { style: pen.group }) { mut v =>
+        draw_row(0, "How your words arrive", if a.insert == .Type { "Types each character. Your clipboard is left alone." } else { "Uses the clipboard, so your last dictation stays there too." }, pen, mut v) { mut v =>
+            ui.kit.segments(mut v, "pick", ["Paste", "Type"], if a.insert == .Type { 1 } else { 0 }, 170.0, pen.theme) { i => Msg.SetInsert(i == 1) }
+        }
+        draw_row(1, "Appearance", "", pen, mut v) { mut v =>
+            ui.kit.segments(mut v, "pick", ["Dark", "Light"], if a.look == .Light { 1 } else { 0 }, 170.0, pen.theme) { i => Msg.SetLook(i == 1) }
+        }
+        draw_row(2, "Meeting transcripts", "Plain text files on this Mac. The sound itself is never saved.", pen, mut v) { mut v =>
+            ui.kit.button(mut v, "files", "Show files", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .ShowFiles)
+        }
+    }
+    v.col("about", ui.Box { style: pen.group }) { mut v =>
+        draw_row(0, "Bloodvox $VERSION", "Free and open source, under the MIT license.", pen, mut v) { mut v =>
+            ui.kit.button(mut v, "source", "Source code", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .Open(.Source))
+        }
+        let news = if !a.newest.is_empty() { "Version ${a.newest} is ready to download." } else if !a.update_note.is_empty() { a.update_note.clone() } else { "Asks GitHub for the newest version once a day. Nothing about you is sent." }
+        draw_row(1, "Look for updates", news, pen, mut v) { mut v =>
+            if a.newest.is_empty() { ui.kit.button(mut v, "now", "Check now", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .LookForUpdate) }
+            else { ui.kit.button(mut v, "get", "Download", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, pen.theme, .Open(.Release)) }
+            ui.kit.segments(mut v, "pick", ["Off", "On"], if a.updates { 1 } else { 0 }, 110.0, pen.theme) { i => Msg.SetUpdates(i == 1) }
+        }
+        draw_row(2, "Quit", "Closing the window only hides it. The menu bar icon brings it back.", pen, mut v) { mut v =>
+            ui.kit.button(mut v, "quit", "Quit", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .Quit)
+        }
+    }
+}
+
+/// One answer on the Help page, with a button when there is a place to go.
+priv fn draw_answer(ix: u64, name: str, help: str, button: str, link: Link, pen: Pen, mut v: ui.View<Msg>) {
+    draw_row(ix, name, help, pen, mut v) { mut v =>
+        if !button.is_empty() { ui.kit.button(mut v, "open", button, ui.kit.ButtonStyle { size: .Sm }, pen.theme, .Open(link)) }
+    }
+}
+
+priv fn draw_help(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    draw_heading("Help", if a.problem.is_empty() { "How to use Bloodvox, and what to do when something is wrong." } else { a.problem.clone() }, pen, mut v)
+    v.col("use", ui.Box { style: pen.group }) { mut v =>
+        draw_answer(0, "Dictate", "Click where the text should go. ${a.how()}.", "", .Guide, pen, mut v)
+        draw_answer(1, "Cancel", "Press Esc while you speak. Nothing is typed.", "", .Guide, pen, mut v)
+        draw_answer(2, "Speak another language", "Download its pack on the Models page, then choose it on the Dictation page.", "", .Guide, pen, mut v)
+    }
+    v.col("fix", ui.Box { style: pen.group }) { mut v =>
+        draw_answer(0, "The shortcuts do nothing", "Switch on Bloodvox under Accessibility. macOS can forget this after an update.", "Open", .Accessibility, pen, mut v)
+        draw_answer(1, "It hears no speech", "Switch on Bloodvox under Microphone, and check which microphone the Mac uses.", "Open", .Microphone, pen, mut v)
+        draw_answer(2, "The words do not appear", "Your last dictation is kept on the Dictation page. In Settings, try Type instead of Paste.", "", .Guide, pen, mut v)
+        draw_answer(3, "The words are wrong", "Choose the spoken language instead of detecting it.", "", .Guide, pen, mut v)
+    }
+    v.col("more", ui.Box { style: pen.group }) { mut v =>
+        draw_answer(0, "Full guide", "Every feature, and how to use your own speech server.", "Open", .Guide, pen, mut v)
+        draw_answer(1, "Report a problem", "Opens a form on GitHub. Nothing is sent by itself.", "Report", .Report, pen, mut v)
+    }
+}
+
+priv fn draw_pill(a: App, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let pill = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 26.0, pad: ui.Insets.xy(20.0, 0.0) })
+    let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt: 15.0 } })
+    let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font { size_pt: 12.0 } })
+    let bar = v.style(ui.Style { bg: .Some(t.accent), radius: 2.0 })
+    v.row("pill", ui.Box { h: .Fill, gap: 14.0, align: .Center, style: pill }) { mut v =>
+        v.row("bars", ui.Box { w: .Fixed(32.0), h: .Fixed(28.0), gap: 3.0, align: .Center }) { mut v =>
+            let shape: [f32; 5] = [0.5, 0.8, 1.0, 0.8, 0.5]
+            for i in 0..5u64 {
+                let h = 4.0 + 24.0 * shape[i] * a.level
+                v.col_ix(i, ui.Box { w: .Fixed(4.0), h: .Fixed(h), style: bar }) { mut _v => }
+            }
+        }
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("headline", if a.phase == .Listening { "Listening  ${clock(a.seconds)}" } else { a.headline() }, title)
+            v.text("hint", if a.heard.is_empty() { a.hint() } else { ending(a.heard, 58) }, muted)
+        }
+    }
+}
+
+priv fn length(s: str) -> u64 { let n: u64 = 0; for _ in s.chars() { n += 1 }; n }
+
+/// The last whole words of `text` that fit in `most` characters.
+pub fn ending(text: str, most: u64) -> str {
+    let words = text.split(" ")
+    let out = ""
+    let i = words.len()
+    while i > 0 {
+        i -= 1
+        let longer = if out.is_empty() { words[i].clone() } else { "${words[i]} $out" }
+        if length(longer) > most { return "…$out" }
+        out = move longer
+    }
+    move out
+}
+
+/// Wider when it shows the words themselves.
+priv fn App.pill_w(a: App) -> f32 { if a.heard.is_empty() { 300.0 } else { 460.0 } }
+
+/// The windows that should be open now. The main window is hidden, never closed: with no window at
+/// all the loop would stop serving the keyboard listener.
+pub fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window_with(.Main, "Bloodvox", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(WIDTH, HEIGHT), min: .Some(ui.Size.new(WIDTH, 460.0)), close: .Ask, visible: a.window_open }, theme: a.scheme(), capacity: 1024 })
+    sh.on_close(.Closed)
+    if a.phase == .Listening || a.phase == .Writing {
+        sh.window_with(.Pill, "Bloodvox dictation", ui.app.WindowSpec { kind: .OverlayHud { size: ui.Size.new(a.pill_w(), 56.0), origin: .Some(ui.app.Point.new((a.screen_w - a.pill_w()) / 2.0, 96.0)), ignores_mouse: true } })
+    }
+    sh.on_quit(.Quit)
+    if a.wake_fd >= 0 { sh.fd(a.wake_fd, .Tick) }
+    // The meter moves while listening; a meeting needs its sound cut up. Otherwise sleep.
+    if a.phase == .Listening { sh.every("meter", std.time.millis(40), .Tick) }
+    if a.meeting.status == .Live { sh.every("meeting", std.time.millis(250), .Tick) }
+    if a.downloading is .Some(_) { sh.every("download", std.time.millis(500), .Tick) }
+    if a.updates { sh.every("updates", std.time.millis(86_400_000), .LookForUpdate) }
+    // The permission can arrive at any time, and so can a click that reopens the app.
+    if a.phase == .NeedsPermission || !a.window_open { sh.every("look", std.time.millis(1000), .Tick) }
+}
+
+test "clock pads seconds" {
+    assert clock(5.2) == "0:05"
+    assert clock(75.0) == "1:15"
+}
+
+test "the ending keeps whole words" {
+    assert ending("một hai ba", 20) == "một hai ba"
+    assert ending("một hai ba", 6) == "…hai ba"
+}
+
+test "the hint names the shortcuts that are on" {
+    let a = App { phase: .Ready }
+    assert a.hint() == "Hold ⌥ `, or press ⌥ 1, and speak"
+    a.hotkeys.assign(.Hold, .None)
+    assert a.hint() == "Press ⌥ 1 and speak"
+    a.hotkeys.assign(.Toggle, .None)
+    assert a.hint().starts_with("Set a shortcut")
+}
+
+test "every page draws in every state" {
+    for tab in TABS {
+        for phase in [Phase.Loading, Phase.NeedsPermission, Phase.Ready, Phase.Listening, Phase.Writing] {
+            for status in [bloodvox.meeting.Status.Idle, .Live, .Paused, .Ending, .Ended] {
+                let a = App { tab, phase, last: "Xin chào", last_ms: 120, level: 0.5, recording: .Some(.Toggle), downloading: .Some(3), languages_open: true, engine: if status == .Live { .Server } else { .TinyAsr } }
+                a.installed = Vec.filled<bool>(bloodvox.models.PACKS.len(), true)
+                a.meeting.status = status
+                for i in 0..50u64 { let _ = a.meeting.add(i * 16_000, "Xin chào") }
+                for win in [Win.Main, Win.Pill] {
+                    let w = ui.Scene.open<Msg>(1024, WIDTH, HEIGHT)
+                    let sh = ui.FakeShell {}
+                    let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => draw(win, s, mut v) })
+                }
+            }
+        }
+    }
+}

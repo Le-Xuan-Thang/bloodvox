@@ -1,0 +1,99 @@
+/// Speech to text on a server the user runs: anything with OpenAI's `/v1/audio/transcriptions`, such as
+/// whisper.cpp, faster-whisper, vLLM or LocalAI. The sound goes to that address and nowhere else.
+namespace bloodvox.server
+
+pub struct Server { url: str, model: str }
+
+/// The address to post to. Takes a base such as `http://127.0.0.1:8000/v1` or a full path.
+pub fn endpoint(url: str) -> str {
+    let u = url.trim().clone()
+    while u.ends_with("/") { u = u[0..u.len() - 1].clone() }
+    if u.ends_with("/audio/transcriptions") || u.ends_with("/inference") { return move u }
+    "$u/audio/transcriptions"
+}
+
+pub fn is_address(url: str) -> bool {
+    let u = url.trim()
+    (u.starts_with("http://") && u.len() > 7) || (u.starts_with("https://") && u.len() > 8)
+}
+
+/// `pcm` as a 16-bit mono WAV file.
+pub fn wav(pcm: [f32]) -> std.bytes.Bytes {
+    let size = (pcm.len() * 2).to_u32()
+    let b = std.bytes.Bytes.with_capacity(44 + pcm.len() * 2)
+    b.push_str("RIFF")
+    b.push_u32_le(36 + size)
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(1)
+    b.push_u32_le(16_000)
+    b.push_u32_le(32_000)
+    b.push_u16_le(2)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le(size)
+    for x in pcm {
+        let v = (std.f32.max(-1.0, std.f32.min(1.0, x)) * 32767.0).to_i32()
+        b.push_u16_le((v & 0xffff).to_u16())
+    }
+    move b
+}
+
+/// The words in 16 kHz mono `pcm`. `language` is a code such as `vi`, or `auto`.
+pub fn Server.transcribe(s: Server, pcm: [f32], language: str) -> str needs { std.sys.Process } fails { bloodvox.asr.AsrError } {
+    if !is_address(s.url) { fail bloodvox.asr.AsrError { what: "Set the address of your server on the Models page." } }
+    let cmd = std.sys.command("/usr/bin/curl")
+    for a in ["-q", "-sS", "--fail-with-body", "--proto", "=http,https", "--connect-timeout", "5", "--max-time", "90", "--url", endpoint(s.url), "--form-string", "response_format=json"] { std.sys.arg(mut cmd, a) }
+    if !s.model.trim().is_empty() { std.sys.arg(mut cmd, "--form-string"); std.sys.arg(mut cmd, "model=${s.model.trim()}") }
+    if language != "auto" { std.sys.arg(mut cmd, "--form-string"); std.sys.arg(mut cmd, "language=$language") }
+    std.sys.arg(mut cmd, "-F")
+    std.sys.arg(mut cmd, "file=@-;filename=speech.wav;type=audio/wav")
+    let child = std.sys.spawn_stdin(cmd) catch { _ => fail bloodvox.asr.AsrError { what: "Could not start curl." } }
+    // A refused connection ends curl early; its own message below says why.
+    child.write_all(wav(pcm).view_of()) catch { _ => {} }
+    let out = child.close() catch { _ => fail bloodvox.asr.AsrError { what: "The connection to your server broke." } }
+    if out.status != .Code(0) { fail bloodvox.asr.AsrError { what: "Your server: ${reason(out.stderr)}" } }
+    reply(out.stdout)?
+}
+
+/// The last line curl wrote, without its `curl: (7) ` prefix.
+priv fn reason(err: str) -> str {
+    let lines = err.trim().lines()
+    if lines.is_empty() { return "no answer" }
+    let last = lines[lines.len() - 1].clone()
+    let at = last.find(") ") catch { _ => return move last }
+    last[at + 2..last.len()].clone()
+}
+
+priv fn reply(body: str) -> str fails { bloodvox.asr.AsrError } {
+    let v = std.json.Value.parse(body) catch { _ => fail bloodvox.asr.AsrError { what: "Your server did not answer with JSON." } }
+    let .Some(field) = v.get_view("text") else { fail bloodvox.asr.AsrError { what: "Your server's answer has no text." } }
+    let .Some(text) = field.as_str_view() else { fail bloodvox.asr.AsrError { what: "Your server's answer has no text." } }
+    // Whisper servers put each segment on its own line.
+    let out = ""
+    for line in text.to_owned().lines() {
+        if line.trim().is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(line.trim())
+    }
+    move out
+}
+
+test "addresses are completed" {
+    assert endpoint(" http://127.0.0.1:8000/v1/ ") == "http://127.0.0.1:8000/v1/audio/transcriptions"
+    assert endpoint("http://h/inference") == "http://h/inference"
+    assert is_address("http://localhost:1") && !is_address("file:///etc/passwd") && !is_address("http://")
+}
+
+test "wav has a header and clipped samples" {
+    let b = wav([0.0, 2.0, -1.0])
+    assert b.len() == 50
+    let back = bloodvox.audio.wav_samples(b.view_of())
+    assert back.len() == 3 && back[0] == 0.0 && back[1] == 1.0 && back[2] == -1.0
+}
+
+test "replies and errors read well" {
+    assert reply("{\"text\":\" Xin chào \\n các bạn.\\n\"}")? == "Xin chào các bạn."
+    assert reason("curl: (7) Failed to connect\n") == "Failed to connect"
+}

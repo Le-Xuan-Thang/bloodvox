@@ -1,0 +1,35 @@
+/// `preview [listening|writing|ready|shortcuts|models|server|meeting|settings|help|update] [light]`: shows the windows in one state, without microphone or
+/// keyboard, to check how they look.
+namespace bloodvox.tools.preview
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        let name = if args.len() > 0 { args[0].clone() } else { "listening" }
+        let phase: bloodvox.app.Phase = match name { "writing" => .Writing, "ready" => .Ready, "listening" => .Listening, _ => .Ready }
+        let tab: bloodvox.app.Tab = match name { "shortcuts" => .Shortcuts, "models" => .Models, "server" => .Models, "meeting" => .Meeting, "settings" => .Settings, "update" => .Settings, "help" => .Help, _ => .Dictate }
+        let a = bloodvox.app.App { tab, phase, look: if args.len() > 1 { .Light } else { .Dark }, level: 0.8, seconds: 7.0, last: "Ngày mai mình họp lúc chín giờ sáng, nhớ mang laptop nhé.", last_ms: 118 }
+        a.installed = Vec.filled<bool>(bloodvox.models.PACKS.len(), false)
+        for i in 0..3u64 { a.installed[i] = true }
+        if name == "update" { a.newest = "0.2.0" }
+        a.downloading = .Some(4)
+        a.received = 17_000_000
+        if name == "server" { a.engine = .Server; a.server_url.set("http://127.0.0.1:8000/v1"); a.server_note = "Connected. It answered in 84 ms." }
+        if tab == .Meeting {
+            a.meeting.status = .Live
+            a.meeting.name = "meeting-2026-12-31-020000Z"
+            a.meeting.heard = 1_500_000
+            let _ = a.meeting.add(40_000, "Chào mọi người, hôm nay mình bàn về kế hoạch quý một.")
+            let _ = a.meeting.add(700_000, "Phần thiết kế sẽ xong trước ngày mười lăm.")
+        }
+        let r = ui.app.Runner.open<bloodvox.app.Win, bloodvox.app.Msg>()
+        defer r.close()
+        while r.next(
+            mut a,
+            { a, mut sh => bloodvox.app.shell(a, mut sh) },
+            { w, a, mut v => bloodvox.app.draw(w, a, mut v) },
+            { mut _a, move m, mut cmds => if m is .Closed { cmds.quit() } },
+        ) {}
+        0
+    }
+}
