@@ -138,3 +138,14 @@ test "learned words are hints, and give way to rules" {
     for i in 0..MOST + 5 { learn(mut r, "từ $i", "x") }
     assert r.len() == MOST && r[MOST - 1].heard == "tú" && r[0].heard == "từ ${MOST + 4}"
 }
+
+pub fn plain(text: str) -> str {
+    let out = ""
+    for w in bloodvox.proof.words_of(text) { out.push(" "); out.push(key(w)) }
+    move out
+}
+
+test "punctuation and capitals do not ask for a new translation" {
+    assert plain("good morning everyone let's go") == plain("Good morning, everyone. Let's go.")
+    assert plain("good morning") != plain("good evening")
+}

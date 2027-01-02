@@ -53,7 +53,7 @@ pub fn Server.transcribe(s: Server, pcm: [f32], language: str) -> str needs { st
 
 priv fn patience(samples: u64) -> u64 { 90 + samples / 16_000 }
 
-priv fn reason(err: str) -> str {
+pub fn reason(err: str) -> str {
     let lines = err.trim().lines()
     if lines.is_empty() { return "no answer" }
     let last = lines[lines.len() - 1].clone()

@@ -52,7 +52,9 @@ pub fn clock(seconds: f32) -> str {
     if rest < 10 { "${s / 60}:0$rest" } else { "${s / 60}:$rest" }
 }
 
-priv fn length(s: str) -> u64 { let n: u64 = 0; for _ in s.chars() { n += 1 }; n }
+priv fn length(s: str) -> u64 { let n: u64 = 0; for c in s.chars() { n += width(c) }; n }
+
+priv fn width(c: u32) -> u64 { if c >= 0x1100 && !(c >= 0x1e00 && c < 0x2e80) { 2 } else { 1 } }
 
 pub fn ending(text: str, most: u64) -> str {
     let words = text.split(" ")
@@ -61,9 +63,21 @@ pub fn ending(text: str, most: u64) -> str {
     while i > 0 {
         i -= 1
         let longer = if out.is_empty() { words[i].clone() } else { "${words[i]} $out" }
-        if length(longer) > most { return "…$out" }
+        if length(longer) > most {
+            if !out.is_empty() { return "…$out" }
+            let left = length(longer)
+            for c in longer.chars() { if left <= most { out.push_char(c) }; left -= width(c) }
+            return "…$out"
+        }
         out = move longer
     }
+    move out
+}
+
+pub fn beginning(text: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in text.chars() { if n == most { return "$out…" }; out.push_char(c); n += 1 }
     move out
 }
 
@@ -75,6 +89,7 @@ test "clock pads seconds" {
 test "the ending keeps whole words" {
     assert ending("một hai ba", 20) == "một hai ba"
     assert ending("một hai ba", 6) == "…hai ba"
+    assert ending("你好世界", 4) == "…世界"
 }
 
 test "the hint names the shortcuts that are on" {
