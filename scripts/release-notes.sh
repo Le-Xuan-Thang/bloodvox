@@ -1,5 +1,4 @@
 #!/bin/sh
-# Prints the notes of one version from CHANGELOG.md, then how to install it.
 set -eu
 cd "$(dirname "$0")/.."
 notes=$(awk -v v="$1" '/^## /{on = ($2 == v); next} on' CHANGELOG.md)

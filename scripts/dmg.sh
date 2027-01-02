@@ -1,6 +1,4 @@
 #!/bin/sh
-# Packs an app into "Bloodvox-VERSION.dmg", next to a link to Applications to drag it to.
-# Usage: scripts/dmg.sh [APP]; the default is build/Bloodvox.app.
 set -eu
 app=${1:-$(dirname "$0")/../build/Bloodvox.app}
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
