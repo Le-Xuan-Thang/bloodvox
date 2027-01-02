@@ -1,5 +1,3 @@
-/// `livetest MODELS LANGUAGE WAV`: feeds a WAV file as live sound, 100 ms at a time. Prints every
-/// change to the text as `seconds  deleted  added`, then the live text and the final text.
 namespace bloodvox.tools.livetest
 
 pub fn main() -> u8 {

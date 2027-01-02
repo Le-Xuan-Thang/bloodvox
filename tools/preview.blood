@@ -1,5 +1,3 @@
-/// `preview [listening|writing|ready|shortcuts|models|server|meeting|settings|help|update] [light]`: shows the windows in one state, without microphone or
-/// keyboard, to check how they look.
 namespace bloodvox.tools.preview
 
 pub fn main() -> u8 {

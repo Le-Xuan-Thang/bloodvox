@@ -1,25 +1,18 @@
-/// `keytest`: presses keys by itself and checks, through the real window loop, that the listener
-/// serves each feature with its own shortcut and records a new one. Also opens an audio queue without
-/// starting it, so nothing is recorded. The program that runs it needs the Accessibility permission.
 namespace bloodvox.tools.keytest
 
 struct Probe { keys: bloodvox.keyboard.Keyboard, bell: bloodvox.wake.Bell, step: u64 = 0, seen: Vec<bloodvox.dictation.Action> = [] }
 
-/// F13: no app reacts to it if the listener misses it.
 const F13: u16 = 105
 const F14: u16 = 107
 const F15: u16 = 113
 const F5: u16 = 96
 
-/// Option, as the flag that a real keyboard event carries.
 const OPTION: u64 = 0x8_0000
 
-/// ⌥ F13 to hold, ⌥ F14 to press twice, ⌥ F15 for a meeting.
 priv fn keys() -> bloodvox.dictation.Hotkeys {
     bloodvox.dictation.Hotkeys { hold: .Some(.{ alt: true, code: F13 }), toggle: .Some(.{ alt: true, code: F14 }), meeting: .Some(.{ alt: true, code: F15 }) }
 }
 
-/// Presses and releases Option and `code`.
 priv fn tap(code: u16) needs { bloodvox.mac.Sys } { press(58, true, OPTION); press(code, true, OPTION); press(code, false, OPTION); press(58, false, 0) }
 
 priv fn press(code: u16, down: bool, flags: u64) needs { bloodvox.mac.Sys } {
