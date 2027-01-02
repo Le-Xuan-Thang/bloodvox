@@ -55,6 +55,16 @@ pub fn Pack.languages(p: Pack) -> Vec<Language> {
     move out
 }
 
+pub const TARGETS: [(str, str); 20] = [
+    ("vi", "Vietnamese"), ("en", "English"), ("zh", "Simplified Chinese"), ("zh-Hant", "Traditional Chinese"), ("ja", "Japanese"), ("ko", "Korean"), ("fr", "French"), ("de", "German"), ("es", "Spanish"), ("pt", "Portuguese")
+    ("it", "Italian"), ("ru", "Russian"), ("uk", "Ukrainian"), ("pl", "Polish"), ("nl", "Dutch"), ("tr", "Turkish"), ("ar", "Arabic"), ("hi", "Hindi"), ("th", "Thai"), ("id", "Indonesian")
+]
+
+pub fn target(code: str) -> Option<str> {
+    for (c, name) in TARGETS { if c == code { return .Some(name.clone()) } }
+    .None
+}
+
 pub fn pack_for(code: str) -> Option<u64> {
     for i in 0..PACKS.len() { for l in PACKS[i].languages() { if l.code == code { return .Some(i) } } }
     .None

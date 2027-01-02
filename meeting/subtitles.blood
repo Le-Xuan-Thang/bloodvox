@@ -1,0 +1,161 @@
+namespace bloodvox.subtitles
+
+@derive(Copy, Eq, Show) pub struct Spot { x: f32, y: f32 }
+@derive(Copy, Eq, Show) pub struct Frame { x: f32, y: f32, w: f32, h: f32 }
+
+@derive(Copy, Eq, Show) pub enum Zone { Away, Body, Head, Edge { x: i32, y: i32 } }
+@derive(Copy, Eq, Show) pub enum Touch { Over { zone: Zone }, Press { zone: Zone }, Release }
+
+pub const HEAD: f32 = 32.0
+const EDGE: f32 = 7.0
+const CORNER: f32 = 24.0
+const LEAST_W: f32 = 240.0
+const LEAST_H: f32 = 120.0
+const MOST: f32 = 6000.0
+
+@derive(Copy, Eq) struct Hold { zone: Zone, from: Spot, frame: Frame }
+
+@derive(Copy) pub struct Panel {
+    home: Frame = standard(.Bottom, 1500.0, 950.0)
+    moved: Option<Frame> = .None
+    glide: Option<Frame> = .None
+    zone: Zone = .Away
+    hold: Option<Hold> = .None
+    wide: bool = true
+}
+
+pub fn standard(place: bloodvox.settings.Subtitles, screen_w: f32, screen_h: f32) -> Frame {
+    let w = std.f32.min(960.0, screen_w - 40.0)
+    let h: f32 = 176.0
+    Frame { x: (screen_w - w) / 2.0, y: if place == .Top { screen_h - h - 48.0 } else { 72.0 }, w, h }
+}
+
+pub fn Panel.new(place: bloodvox.settings.Subtitles, moved: Option<Frame>, screen_w: f32, screen_h: f32) -> Panel {
+    let p = Panel { home: standard(place, screen_w, screen_h), moved }
+    let f = p.frame()
+    p.wide = f.w > f.h
+    p
+}
+
+pub fn Panel.frame(p: Panel) -> Frame { p.glide ?? p.moved ?? p.home }
+pub fn Panel.is_busy(p: Panel) -> bool { p.hold is .Some(_) || p.glide is .Some(_) }
+
+priv fn side(at: f32, size: f32, reach: f32) -> i32 { if at < reach { -1 } else if at > size - reach { 1 } else { 0 } }
+
+pub fn zone_at(x: f32, y: f32, w: f32, h: f32) -> Zone {
+    if x < 0.0 || y < 0.0 || x > w || y > h { return .Away }
+    let (cx, cy) = (side(x, w, CORNER), side(y, h, CORNER))
+    if cx != 0 && cy != 0 { return .Edge { x: cx, y: cy } }
+    let (ex, ey) = (side(x, w, EDGE), side(y, h, EDGE))
+    if ex != 0 || ey != 0 { return .Edge { x: ex, y: ey } }
+    if y <= HEAD { .Head } else { .Body }
+}
+
+pub fn Panel.grab(mut p: Panel, zone: Zone, at: Spot) {
+    if zone == .Away || zone == .Body { return }
+    let frame = p.frame()
+    p.glide = .None
+    p.moved = .Some(frame)
+    p.zone = zone
+    p.hold = .Some(Hold { zone, from: at, frame })
+}
+
+pub fn Panel.follow(mut p: Panel, at: Spot) {
+    let .Some(hold) = p.hold else { return }
+    let (dx, dy, f) = (at.x - hold.from.x, at.y - hold.from.y, hold.frame)
+    let .Edge { x, y } = hold.zone else { p.moved = .Some(Frame { x: f.x + dx, y: f.y + dy, w: f.w, h: f.h }); return }
+    let w = if x == 0 { f.w } else { std.f32.round(std.f32.min(std.f32.max(f.w + dx * x.to_f32(), LEAST_W), MOST)) }
+    let h = if y == 0 { f.h } else { std.f32.round(std.f32.min(std.f32.max(f.h - dy * y.to_f32(), LEAST_H), MOST)) }
+    p.moved = .Some(Frame { x: if x < 0 { f.x + f.w - w } else { f.x }, y: if y > 0 { f.y + f.h - h } else { f.y }, w, h })
+    p.turn(w, h)
+}
+
+priv fn Panel.turn(mut p: Panel, w: f32, h: f32) {
+    if p.wide { if w < h * 0.96 { p.wide = false } } else if w > h * 1.04 { p.wide = true }
+}
+
+pub fn Panel.send(mut p: Panel, place: bloodvox.settings.Subtitles, screen_w: f32, screen_h: f32, is_seen: bool) {
+    let from = p.frame()
+    p.home = standard(place, screen_w, screen_h)
+    p.moved = .None
+    p.hold = .None
+    p.glide = if is_seen && from != p.home { .Some(from) } else { .None }
+    let f = p.frame()
+    p.turn(f.w, f.h)
+}
+
+pub fn Panel.step(mut p: Panel, seconds: f32) {
+    let .Some(f) = p.glide else { return }
+    let to = p.moved ?? p.home
+    let part = 1.0 - std.f32.exp(-seconds / 0.075)
+    let n = Frame { x: f.x + (to.x - f.x) * part, y: f.y + (to.y - f.y) * part, w: f.w + (to.w - f.w) * part, h: f.h + (to.h - f.h) * part }
+    let left = std.f32.abs(to.x - n.x) + std.f32.abs(to.y - n.y) + std.f32.abs(to.w - n.w) + std.f32.abs(to.h - n.h)
+    p.glide = if left < 1.0 { .None } else { .Some(n) }
+    p.turn(n.w, n.h)
+}
+
+test "the head moves the frame and a corner resizes it with the one across in place" {
+    let p = Panel.new(.Bottom, .Some(Frame { x: 100.0, y: 200.0, w: 800.0, h: 200.0 }), 1500.0, 950.0)
+    p.grab(.Body, Spot { x: 0.0, y: 0.0 })
+    assert !p.is_busy()
+    p.grab(.Head, Spot { x: 10.0, y: 10.0 })
+    p.follow(Spot { x: 40.0, y: 0.0 })
+    assert p.frame() == Frame { x: 130.0, y: 190.0, w: 800.0, h: 200.0 }
+    p.hold = .None
+    p.grab(.Edge { x: 1, y: 1 }, Spot { x: 0.0, y: 0.0 })
+    p.follow(Spot { x: -100.0, y: -50.0 })
+    assert p.frame() == Frame { x: 130.0, y: 140.0, w: 700.0, h: 250.0 }
+    p.follow(Spot { x: -5000.0, y: 5000.0 })
+    assert p.frame().w == LEAST_W && p.frame().h == LEAST_H && p.frame().y + p.frame().h == 390.0
+}
+
+test "every corner and edge resizes, and the side across stays" {
+    for x in [-1i32, 0, 1] {
+        for y in [-1i32, 0, 1] {
+            if x == 0 && y == 0 { continue }
+            for far in [50.0f32, 5000.0] {
+                let p = Panel.new(.Bottom, .Some(Frame { x: 100.0, y: 200.0, w: 800.0, h: 300.0 }), 1500.0, 950.0)
+                p.grab(.Edge { x, y }, Spot { x: 0.0, y: 0.0 })
+                p.follow(Spot { x: -far * x.to_f32(), y: far * y.to_f32() })
+                let f = p.frame()
+                assert f.w == (if x == 0 { 800.0 } else { std.f32.max(800.0 - far, LEAST_W) })
+                assert f.h == (if y == 0 { 300.0 } else { std.f32.max(300.0 - far, LEAST_H) })
+                assert if x < 0 { f.x + f.w == 900.0 } else { f.x == 100.0 }
+                assert if y > 0 { f.y + f.h == 500.0 } else { f.y == 200.0 }
+            }
+        }
+    }
+}
+
+test "a wide frame is split left and right, a high one above and below" {
+    let p = Panel.new(.Bottom, .Some(Frame { x: 0.0, y: 0.0, w: 600.0, h: 400.0 }), 1500.0, 950.0)
+    assert p.wide
+    p.grab(.Edge { x: 1, y: 1 }, Spot { x: 0.0, y: 0.0 })
+    p.follow(Spot { x: -205.0, y: 0.0 })
+    assert p.wide
+    p.follow(Spot { x: -230.0, y: 0.0 })
+    assert !p.wide
+    p.follow(Spot { x: -195.0, y: 0.0 })
+    assert !p.wide
+    p.follow(Spot { x: -150.0, y: 0.0 })
+    assert p.wide
+    assert !Panel.new(.Top, .Some(Frame { x: 0.0, y: 0.0, w: 300.0, h: 400.0 }), 1500.0, 950.0).wide
+}
+
+test "choosing a place glides there and arrives" {
+    let p = Panel.new(.Bottom, .None, 1500.0, 950.0)
+    p.send(.Top, 1500.0, 950.0, true)
+    assert p.is_busy() && p.frame() == standard(.Bottom, 1500.0, 950.0)
+    let last = p.frame().y
+    for _ in 0..100u64 { p.step(0.008); assert p.frame().y >= last; last = p.frame().y }
+    assert !p.is_busy() && p.frame() == standard(.Top, 1500.0, 950.0)
+    p.send(.Bottom, 1500.0, 950.0, false)
+    assert !p.is_busy() && p.frame() == standard(.Bottom, 1500.0, 950.0)
+}
+
+test "zones" {
+    assert zone_at(400.0, 15.0, 800.0, 200.0) == .Head && zone_at(790.0, 190.0, 800.0, 200.0) == .Edge { x: 1, y: 1 }
+    assert zone_at(3.0, 20.0, 800.0, 200.0) == .Edge { x: -1, y: -1 } && zone_at(3.0, 100.0, 800.0, 200.0) == .Edge { x: -1, y: 0 }
+    assert zone_at(400.0, 2.0, 800.0, 200.0) == .Edge { x: 0, y: -1 } && zone_at(400.0, 198.0, 800.0, 200.0) == .Edge { x: 0, y: 1 }
+    assert zone_at(400.0, 100.0, 800.0, 200.0) == .Body && zone_at(-1.0, -1.0, 800.0, 200.0) == .Away
+}

@@ -4,6 +4,9 @@ namespace bloodvox.settings
 @derive(Copy, Eq, Show) pub enum Look { Dark, Light }
 @derive(Copy, Eq, Show) pub enum Engine { TinyAsr, Server }
 
+@derive(Copy, Eq, Show) pub enum Subtitles { Off, Bottom, Top }
+pub const SUBTITLES: [Subtitles; 3] = [.Off, .Bottom, .Top]
+
 pub struct Settings {
     language: str = "auto"
     hotkeys: bloodvox.dictation.Hotkeys = bloodvox.dictation.Hotkeys.standard()
@@ -15,6 +18,16 @@ pub struct Settings {
     engine: Engine = .TinyAsr
     server_url: str = ""
     server_model: str = ""
+    corrections: Vec<bloodvox.corrections.Rule> = []
+    check: bool = false
+    check_url: str = ""
+    check_model: str = ""
+    brief: bool = false
+    source: bloodvox.ears.Source = .Both
+    subtitles: Subtitles = .Bottom
+    into: str = ""
+    frame: Option<bloodvox.subtitles.Frame> = .None
+    ahead: bool = true
 }
 
 const CONTROL: u64 = 0x1_0000
@@ -49,6 +62,17 @@ priv fn word(v: std.json.Value, name: str) -> str {
     text.to_owned()
 }
 
+priv fn frame(v: std.json.Value) -> Option<bloodvox.subtitles.Frame> {
+    let .Some(list) = v.get_view("frame") else { return .None }
+    let n: [f32; 4] = [0.0; 4]
+    for i in 0..4u64 {
+        let .Some(at) = list.at_view(i) else { return .None }
+        n[i] = if at.as_f64() is .Some(x) { x.to_f32() } else if at.as_i64() is .Some(x) { x.to_f32() } else { return .None }
+        if !std.f32.is_finite(n[i]) { return .None }
+    }
+    if n[2] < 100.0 || n[3] < 50.0 { .None } else { .Some(bloodvox.subtitles.Frame { x: n[0], y: n[1], w: n[2], h: n[3] }) }
+}
+
 pub fn Settings.parse(text: str) -> Settings {
     let s = Settings {}
     let v = std.json.Value.parse(text) catch { _ => return move s }
@@ -60,6 +84,22 @@ pub fn Settings.parse(text: str) -> Settings {
     if word(v, "engine") == "server" { s.engine = .Server }
     s.server_url = word(v, "server_url")
     s.server_model = word(v, "server_model")
+    if v.get_view("corrections") is .Some(list) {
+        for i in 0..list.len() {
+            let .Some(r) = list.at_view(list.len() - 1 - i) else { continue }
+            if r.get_view("learned") is .Some(on) && on.as_bool() == .Some(true) { bloodvox.corrections.learn(mut s.corrections, word(r, "heard"), word(r, "meant")) }
+            else { let _ = bloodvox.corrections.add(mut s.corrections, word(r, "heard"), word(r, "meant")) }
+        }
+    }
+    if v.get_view("check") is .Some(on) && on.as_bool() == .Some(true) { s.check = true }
+    if v.get_view("brief") is .Some(on) && on.as_bool() == .Some(true) { s.brief = true }
+    s.check_url = word(v, "check_url")
+    s.check_model = word(v, "check_model")
+    match word(v, "source") { "mic" => { s.source = .Mic }, "mac" => { s.source = .Mac }, _ => {} }
+    match word(v, "subtitles") { "off" => { s.subtitles = .Off }, "top" => { s.subtitles = .Top }, _ => {} }
+    if bloodvox.models.target(word(v, "into")) is .Some(_) { s.into = word(v, "into") }
+    if v.get_view("ahead") is .Some(on) && on.as_bool() == .Some(false) { s.ahead = false }
+    s.frame = frame(v)
     if word(v, "insert") == "type" { s.insert = .Type }
     if word(v, "look") == "light" { s.look = .Light }
     if number(v, "hold") is .Some(n) { s.hotkeys.assign(.Hold, unpack(n)) }
@@ -74,8 +114,16 @@ pub fn Settings.encode(s: Settings) -> str {
     let engine = if s.engine == .TinyAsr { "tinyasr" } else { "server" }
     let insert = if s.insert == .Paste { "paste" } else { "type" }
     let look = if s.look == .Dark { "dark" } else { "light" }
+    let source = match s.source { .Mic => "mic", .Mac => "mac", .Both => "both" }
+    let subtitles = match s.subtitles { .Off => "off", .Bottom => "bottom", .Top => "top" }
     let k = s.hotkeys
-    "{\"language\":${quoted(s.language)},\"engine\":\"$engine\",\"server_url\":${quoted(s.server_url)},\"server_model\":${quoted(s.server_model)},\"live\":${s.live},\"updates\":${s.updates},\"copy\":${s.copy},\"insert\":\"$insert\",\"look\":\"$look\",\"hold\":${pack(k.hold)},\"toggle\":${pack(k.toggle)},\"meeting\":${pack(k.meeting)}}\n"
+    let frame = if s.frame is .Some(f) { "[${f.x},${f.y},${f.w},${f.h}]" } else { "null" }
+    let fixes = ""
+    for r in s.corrections {
+        if !fixes.is_empty() { fixes.push(",") }
+        fixes.push("{\"heard\":${quoted(r.heard)},\"meant\":${quoted(r.meant)},\"learned\":${r.learned}}")
+    }
+    "{\"language\":${quoted(s.language)},\"engine\":\"$engine\",\"server_url\":${quoted(s.server_url)},\"server_model\":${quoted(s.server_model)},\"check\":${s.check},\"check_url\":${quoted(s.check_url)},\"check_model\":${quoted(s.check_model)},\"source\":\"$source\",\"subtitles\":\"$subtitles\",\"frame\":$frame,\"into\":${quoted(s.into)},\"ahead\":${s.ahead},\"brief\":${s.brief},\"live\":${s.live},\"updates\":${s.updates},\"copy\":${s.copy},\"insert\":\"$insert\",\"look\":\"$look\",\"hold\":${pack(k.hold)},\"toggle\":${pack(k.toggle)},\"meeting\":${pack(k.meeting)},\"corrections\":[$fixes]}\n"
 }
 
 pub fn folder() -> Option<str> needs { std.sys.Env } {
@@ -95,13 +143,23 @@ pub fn save(s: Settings) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoErr
 }
 
 test "settings survive a round trip and ignore damage" {
-    let s = Settings { language: "vi", insert: .Type, look: .Light, live: true, updates: false, copy: false, engine: .Server, server_url: "http://a/\"b\"", server_model: "whisper-1" }
+    let s = Settings { language: "vi", insert: .Type, look: .Light, live: true, updates: false, copy: false, engine: .Server, server_url: "http://a/\"b\"", server_model: "whisper-1", check: true, check_url: "http://b/v1", check_model: "m", brief: true, source: .Mac, subtitles: .Top, into: "ja", ahead: false, frame: .Some(bloodvox.subtitles.Frame { x: -20.5, y: 30.0, w: 640.0, h: 300.0 }) }
     s.hotkeys.assign(.Hold, .Some(bloodvox.dictation.Hotkey { control: true, meta: true, code: 9 }))
     s.hotkeys.assign(.Meeting, .None)
+    let _ = bloodvox.corrections.add(mut s.corrections, "gít", "git")
+    let _ = bloodvox.corrections.add(mut s.corrections, "com mít", "\"commit\"")
+    bloodvox.corrections.learn(mut s.corrections, "tú", "push")
     let back = Settings.parse(s.encode())
+    assert back.check && back.check_url == "http://b/v1" && back.check_model == "m" && back.corrections[0].learned && !back.corrections[1].learned
+    assert back.frame == s.frame && Settings.parse("{\"frame\":[1,2,0,4]}").frame is .None
+    assert Settings.parse("{\"frame\":[1812.0,-900,960,176]}").frame == .Some(bloodvox.subtitles.Frame { x: 1812.0, y: -900.0, w: 960.0, h: 176.0 })
+    assert !back.ahead && back.brief && back.source == .Mac && back.subtitles == .Top && back.into == "ja"
+    let _ = back.corrections.remove(0)?
+    assert back.corrections.len() == 2 && back.corrections[0].heard == "com mít" && back.corrections[0].meant == "\"commit\"" && back.corrections[1].meant == "git"
     assert back.hotkeys == s.hotkeys && back.hotkeys.meeting is .None
     assert back.live && !back.updates && !back.copy && back.engine == .Server && back.server_url == s.server_url && back.server_model == "whisper-1"
     assert back.language == "vi" && back.insert == .Type && back.look == .Light
     let d = Settings.parse("{broken")
+    assert d.frame is .None && d.ahead && d.source == .Both && d.subtitles == .Bottom && d.into.is_empty()
     assert d.updates && d.copy && d.language == "auto" && d.hotkeys == bloodvox.dictation.Hotkeys.standard()
 }
