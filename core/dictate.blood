@@ -1,0 +1,28 @@
+namespace bloodvox
+
+priv fn follow(mut s: State, text: str) -> bool needs { bloodvox.mac.Sys } {
+    if s.keys.touched() { return false }
+    if s.live.typed == text { return true }
+    if !bloodvox.paste.revise(s.live.typed, text) { return false }
+    s.live.typed = text.clone()
+    true
+}
+
+priv fn begin(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys } {
+    s.app.problem = ""
+    if !s.loaded { settle(mut s, "Still loading the speech model."); return }
+    if s.mic.start() {
+        s.app.phase = .Listening
+        s.app.heard = ""
+        s.live = LiveText { id: s.live.id + 1, on: s.app.live }
+        if s.live.on {
+            s.keys.forget_touch()
+            s.live.at_cursor = bloodvox.mac.in_text_field()
+            let _ = jobs.try_send(.LiveOpen { id: s.live.id, language: s.app.language.clone(), among: bloodvox.models.candidates(s.app.installed) })
+        }
+        return
+    }
+    settle(mut s, NO_MICROPHONE)
+}
+
+const NO_MICROPHONE: str = "No microphone. Check Privacy & Security, Microphone."

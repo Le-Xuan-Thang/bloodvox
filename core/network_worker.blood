@@ -1,0 +1,25 @@
+namespace bloodvox
+
+priv fn download(mine: str, wanted: std.sync.Channel<Fetch>, done: std.sync.Channel<Done>, bell: bloodvox.wake.Bell) needs { bloodvox.wake.Socket, std.sys.Fs, std.sys.Process } {
+    while true {
+        let next = wanted.recv() catch { _ => return }
+        let .Get { pack } = next else { continue }
+        let problem = try {
+            bloodvox.models.fetch(mine, pack, || wanted.is_closed() || wanted.try_recv() is .Ok(_))?
+            ""
+        } catch {
+            bloodvox.models.FetchError { what } => what
+            _ => "The download could not be saved in $mine"
+        }
+        let _ = done.try_send(.Fetched { pack, problem: move problem })
+        bell.ring()
+    }
+}
+
+priv fn watch(asked: std.sync.Channel<bool>, done: std.sync.Channel<Done>, bell: bloodvox.wake.Bell) needs { bloodvox.wake.Socket, std.sys.Process } {
+    while true {
+        let _ = asked.recv() catch { _ => return }
+        let _ = done.try_send(.Looked(bloodvox.update.look(bloodvox.app.REPO, bloodvox.app.VERSION)))
+        bell.ring()
+    }
+}

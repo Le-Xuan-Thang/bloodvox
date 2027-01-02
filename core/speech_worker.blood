@@ -1,0 +1,44 @@
+namespace bloodvox
+
+priv fn work(dir: str, mine: str, jobs: std.sync.Channel<Work>, done: std.sync.Channel<Done>, bell: bloodvox.wake.Bell) needs { bloodvox.asr.Tiny, bloodvox.wake.Socket, std.sys.Fs, std.sys.Process } {
+    defer bell.ring()
+    let engine = bloodvox.asr.Engine.open(dir, mine, 6) catch {
+        bloodvox.asr.AsrError { what } => { let _ = done.try_send(.NoModel(what)); return }
+        _ => { let _ = done.try_send(.NoModel("The speech model is missing from $dir")); return }
+    }
+    defer bloodvox.asr.Engine.close(move engine)
+    let _ = done.try_send(.Loaded)
+    bell.ring()
+    let live = bloodvox.asr.Live.new("auto", "")
+    let live_id: u64 = 0
+    defer live.close()
+    while true {
+        let next = jobs.recv() catch { _ => return }
+        let job = match next {
+            .Once(job) => job
+            .LiveOpen { id, language, among } => { live.close(); live = bloodvox.asr.Live.new(language, among); live_id = id; continue }
+            .LiveClose => { live.close(); live_id = 0; continue }
+            .LiveSound(pcm) => {
+                if live_id == 0 { continue }
+                let text = engine.hear(mut live, pcm) catch { _ => { live_id = 0; continue } }
+                let _ = done.try_send(.Live { id: live_id, text: move text })
+                bell.ring()
+                continue
+            }
+        }
+        let t0 = std.perf.now_ns()
+        let text = try {
+            match job.server {
+                .Some(s) => s.transcribe(job.pcm, job.language)?
+                .None => {
+                    let ended = if job.rest is .Some(from) && live_id != 0 { engine.finish(mut live, job.pcm[from..job.pcm.len()])? } else { Option<str>.None }
+                    match ended { .Some(t) => t, .None => engine.transcribe(job.pcm, job.language, job.among)? }
+                }
+            }
+        } catch {
+            bloodvox.asr.AsrError { what } => { let _ = done.try_send(.Failed { what, purpose: job.purpose }); bell.ring(); continue }
+        }
+        let _ = done.try_send(.Text { text: move text, ms: (std.perf.now_ns() - t0) / 1_000_000, purpose: job.purpose })
+        bell.ring()
+    }
+}
