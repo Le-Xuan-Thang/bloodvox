@@ -1,5 +1,16 @@
 namespace bloodvox
 
+struct Draft { caption: u64 = 0, source: str = "", meaning: str = "", busy: bool = false }
+
+struct Early {
+    id: u64 = 0
+    caption: u64 = 0
+    source: str = ""
+    meaning: str = ""
+    busy: bool = false
+    line: Option<u64> = .None
+}
+
 struct LiveText {
     id: u64 = 0
     on: bool = false
@@ -14,6 +25,17 @@ struct State {
     mic: bloodvox.mic.Mic
     bell: bloodvox.wake.Bell
     cutter: bloodvox.meeting.Segmenter = bloodvox.meeting.Segmenter.new()
+    ears: bloodvox.ears.Ears
+    meeting_id: u64 = 0
+    says: Vec<Say> = []
+    caption: u64 = 0
+    caption_sent: u64 = 0
+    caption_said: bool = false
+    last_caption: u64 = 0
+    draft: Draft = Draft {}
+    early: Early = Early {}
+    carried: u64 = 0
+    drafts: Vec<Say> = []
     live: LiveText = LiveText {}
     stop_at: Option<u64> = .None
     asks: Vec<Ask> = []

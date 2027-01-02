@@ -36,7 +36,7 @@ priv fn begin(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.S
         if s.live.on {
             s.keys.forget_touch()
             s.live.at_cursor = bloodvox.mac.in_text_field()
-            let _ = jobs.try_send(.LiveOpen { id: s.live.id, language: s.app.language.clone(), among: bloodvox.models.candidates(s.app.installed) })
+            let _ = jobs.try_send(.LiveOpen { id: s.live.id, language: s.app.language.clone(), among: bloodvox.models.candidates(s.app.installed), thrifty: false })
         }
         return
     }

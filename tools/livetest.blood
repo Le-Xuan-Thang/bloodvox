@@ -7,7 +7,7 @@ pub fn main() -> u8 {
             let engine = bloodvox.asr.Engine.open(args[0], args[0], 6)?
             defer bloodvox.asr.Engine.close(move engine)
             let pcm = bloodvox.audio.wav_samples(std.sys.Fs.read(args[2])?)
-            let live = bloodvox.asr.Live.new(args[1], args[1])
+            let live = bloodvox.asr.Live.new(args[1], args[1], false)
             defer live.close()
             let shown = ""
             let deleted: u64 = 0

@@ -2,30 +2,69 @@ namespace bloodvox
 
 priv fn meetings_dir() -> str needs { std.sys.Env } { "${bloodvox.settings.folder() ?? "."}/meetings" }
 
-priv fn flip_meeting(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn flip_meeting(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys, bloodvox.wake.Socket, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     match s.app.meeting.status {
         .Live => end_meeting(mut s, jobs)
         .Paused => end_meeting(mut s, jobs)
         .Ending => {}
-        _ => start_meeting(mut s)
+        _ => start_meeting(mut s, jobs)
     }
 }
 
-priv fn start_meeting(mut s: State) needs { bloodvox.mac.Sys, std.sys.Clock } {
+priv fn start_meeting(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys, bloodvox.wake.Socket, std.sys.Clock } {
     if s.app.meeting.is_open() || !s.loaded || s.app.phase == .Listening || s.app.phase == .Writing { return }
     s.app.tab = .Meeting
     s.app.problem = ""
-    if !s.mic.start() { s.app.problem = NO_MICROPHONE; return }
+    if !listen(mut s) { return }
     s.cutter = bloodvox.meeting.Segmenter.new()
+    s.cutter.brisk = s.app.subtitles != .Off
+    find_frame(mut s)
+    s.app.panel.zone = .Away
+    s.meeting_id += 1
+    s.app.caption = ""
+    s.app.caption_meaning = ""
+    s.draft = Draft {}
+    s.early = Early { id: s.early.id + 1 }
+    s.app.caption_who = 0
+    let _ = jobs.try_send(.Meet)
     s.app.meeting = bloodvox.meeting.Meeting { status: .Live, name: bloodvox.meeting.file_name(std.sys.Clock.wall()) }
     s.keys.cancel_recording()
     s.app.recording = .None
     s.keys.set_meeting(true)
 }
 
+const NO_SOUND: str = "The sound of this Mac could not be opened. Check Privacy & Security, Screen & System Audio Recording."
+
+priv fn listen(mut s: State) -> bool needs { bloodvox.mac.Sys, bloodvox.wake.Socket } {
+    let deaf = s.ears.open(s.app.source)
+    s.app.mac_silent = false
+    s.app.problem = if deaf.mic { NO_MICROPHONE } else if deaf.mac { NO_SOUND } else { "" }
+    s.ears.is_open()
+}
+
 priv fn hear(mut s: State, pcm: [f32], jobs: std.sync.Channel<Work>) {
-    for p in s.cutter.push(pcm) { send(mut s, p, jobs) }
+    for p in s.cutter.push(pcm) { end_caption(mut s, jobs); send(mut s, p, jobs) }
     s.app.meeting.heard = s.cutter.heard()
+    if s.app.subtitles == .Off { return }
+    let sound = s.cutter.since(if s.caption == 0 { 0 } else { s.caption_sent })
+    if sound.is_empty() { return }
+    if s.caption == 0 {
+        s.live.id += 1
+        s.caption = s.live.id
+        s.caption_sent = 0
+        s.caption_said = false
+        let _ = jobs.try_send(.LiveOpen { id: s.caption, language: s.app.language.clone(), among: bloodvox.models.candidates(s.app.installed), thrifty: true })
+    }
+    s.caption_sent += sound.len()
+    let _ = jobs.try_send(.LiveSound(move sound))
+}
+
+priv fn end_caption(mut s: State, jobs: std.sync.Channel<Work>) {
+    if s.caption == 0 { return }
+    s.last_caption = s.caption
+    s.caption = 0
+    s.caption_said = false
+    let _ = jobs.try_send(.LiveClose)
 }
 
 priv fn send(mut s: State, p: bloodvox.meeting.Passage, jobs: std.sync.Channel<Work>) {
@@ -33,13 +72,15 @@ priv fn send(mut s: State, p: bloodvox.meeting.Passage, jobs: std.sync.Channel<W
     s.app.problem = "The speech model is not running. This passage was lost."
 }
 
-priv fn stop_hearing(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys } {
-    hear(mut s, s.mic.finish(), jobs)
+priv fn stop_hearing(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys, bloodvox.wake.Socket } {
+    hear(mut s, s.ears.close(), jobs)
+    end_caption(mut s, jobs)
+    s.app.mac_silent = false
     if s.cutter.flush() is .Some(p) { send(mut s, p, jobs) }
     s.app.meeting.heard = s.cutter.heard()
 }
 
-priv fn end_meeting(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys } {
+priv fn end_meeting(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys, bloodvox.wake.Socket } {
     if s.app.meeting.status == .Live { stop_hearing(mut s, jobs) }
     s.app.meeting.status = .Ending
     finish_meeting(mut s)
@@ -51,14 +92,32 @@ priv fn finish_meeting(mut s: State) {
     s.keys.set_meeting(false)
 }
 
-priv fn note(mut s: State, at: u64, text: str) needs { std.sys.Env, std.sys.Fs } {
+priv fn note(mut s: State, parts: [Part], move letters: Vec<u64>) needs { std.sys.Env, std.sys.Fs } {
     s.app.meeting.waiting -= 1
-    if s.app.meeting.add(at, text) {
-        let dir = meetings_dir()
-        try {
-            std.sys.Fs.make_dir_all(dir)?
-            std.sys.write_text("$dir/${s.app.meeting.name}.txt", s.app.meeting.text())?
-        } catch { _ => s.app.problem = "Could not save the transcript to $dir" }
+    if !s.caption_said { s.app.caption = ""; s.app.caption_meaning = "" }
+    s.app.meeting.letters = move letters
+    let first = s.app.meeting.lines.len()
+    for p in parts {
+        let text = if p.failed { p.text.clone() } else { bloodvox.corrections.fix(p.text, s.app.corrections) }
+        if s.app.meeting.add(p.at, text, p.who) && !p.failed && s.into() is .Some(_) { understand(mut s, s.app.meeting.lines.len() - 1, parts.len() == 1) }
     }
+    if s.app.meeting.lines.len() > first { write_down(mut s) }
     finish_meeting(mut s)
+}
+
+priv fn write_down(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    let dir = meetings_dir()
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text("$dir/${s.app.meeting.name}.txt", s.app.meeting.text())?
+    } catch { _ => s.app.problem = "Could not save the transcript to $dir" }
+}
+
+priv fn set_source(mut s: State, source: bloodvox.ears.Source, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys, bloodvox.wake.Socket, std.sys.Env, std.sys.Fs } {
+    if s.app.source == source { return }
+    s.app.source = source
+    save(s.app)
+    if s.app.meeting.status != .Live { return }
+    stop_hearing(mut s, jobs)
+    if !listen(mut s) { s.app.meeting.status = .Paused }
 }

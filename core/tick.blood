@@ -4,7 +4,7 @@ const TAIL_NS: u64 = 120_000_000
 
 priv fn tick(mut s: State, jobs: std.sync.Channel<Work>, done: std.sync.Channel<Done>) -> bool needs { bloodvox.mac.Sys, bloodvox.wake.Socket, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let told = s.bell.hush()
-    if !s.has_icon { s.has_icon = true; bloodvox.tray.show(s.bell) }
+    if !s.has_icon { s.has_icon = true; bloodvox.tray.show(s.bell); bloodvox.mac.allow_hands() }
     for what in told {
         match what {
             bloodvox.tray.DICTATE => if s.app.phase == .Ready || s.app.phase == .Listening { s.keys.flip() }
@@ -59,9 +59,13 @@ priv fn tick(mut s: State, jobs: std.sync.Channel<Work>, done: std.sync.Channel<
         }
     }
     if s.app.review_until is .Some(at) && now >= at { close_review(mut s) }
-    if s.app.meeting.status == .Live { hear(mut s, s.mic.drain(), jobs) }
+    if s.app.meeting.status == .Live {
+        hear(mut s, s.ears.drain(), jobs)
+        s.app.mac_silent = s.ears.hears_nothing()
+    }
     if s.app.downloading is .Some(ix) { s.app.received = size_of(bloodvox.models.part(s.mine, ix)) }
     collect(mut s, done)
+    look_ahead(mut s)
     false
 }
 

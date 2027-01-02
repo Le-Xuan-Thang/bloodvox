@@ -142,12 +142,12 @@ priv fn add_words(mut out: str, words: std.json.Value) {
     }
 }
 
-pub struct Live { priv open: Option<Session> = .None, priv waiting: Vec<f32> = [], priv language: str, priv among: str, priv tried: u64 = 0, priv sure: str = "", priv shown: str = "", priv steady: bloodvox.steady.Steady = bloodvox.steady.Steady.new() }
+pub struct Live { priv thrifty: bool, priv open: Option<Session> = .None, priv waiting: Vec<f32> = [], priv language: str, priv among: str, priv tried: u64 = 0, priv sure: str = "", priv shown: str = "", priv steady: bloodvox.steady.Steady = bloodvox.steady.Steady.new() }
 
 const GUESS: u64 = 24_000
 const GUESS_AGAIN: u64 = 8_000
 
-pub fn Live.new(language: str, among: str) -> Live { Live { language: language.clone(), among: among.clone(), waiting: Vec.filled<f32>(PAD, 0.0) } }
+pub fn Live.new(language: str, among: str, thrifty: bool) -> Live { Live { thrifty, language: language.clone(), among: among.clone(), waiting: Vec.filled<f32>(PAD, 0.0) } }
 
 pub fn Engine.hear(mut e: Engine, mut l: Live, pcm: [f32]) -> str needs { Tiny, std.sys.Fs } fails { AsrError } {
     for x in pcm { l.waiting.push(x) }
@@ -162,7 +162,7 @@ pub fn Engine.hear(mut e: Engine, mut l: Live, pcm: [f32]) -> str needs { Tiny, 
         let err: [u8; 512] = [0; 512]
         let got = provide { std.mem.Arena } {
             let code = std.ffi.CStr.from_str(code_in(m, l.language)) catch { _ => fail AsrError { what: "Bad language code." } }
-            Tiny.live_new(m, code, 0, 1, 0, mut err)
+            Tiny.live_new(m, code, 0, 1, if l.thrifty { 1 } else { 0 }, mut err)
         }
         let .Some(_) = got else { fail AsrError { what: c_text(err) } }
         l.open = got
@@ -218,7 +218,7 @@ test "append_words joins pieces with single spaces" {
 }
 
 test "live words settle and the rest is replaced" {
-    let l = Live.new("vi", "vi")
+    let l = Live.new("vi", "vi", false)
     l.read(r#"[{"type":"partial","open":[{"text":"Xin"}],"tail":[{"text":"chao..."}]}]"#)?
     assert l.shown == "Xin chao" && l.sure.is_empty()
     l.read("[]")?
@@ -232,7 +232,7 @@ test "live words settle and the rest is replaced" {
 }
 
 test "joined words have no space before them" {
-    let l = Live.new("zh-Hans", "zh-Hans")
+    let l = Live.new("zh-Hans", "zh-Hans", false)
     l.read(r#"[{"type":"commit","words":[{"text":"你"}]},{"type":"partial","open":[{"text":"好","join":true}],"tail":[]}]"#)?
     assert l.shown == "你好"
 }

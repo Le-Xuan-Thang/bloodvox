@@ -32,5 +32,33 @@ priv fn proofread(asks: std.sync.Channel<Ask>, wanted: std.sync.Shared<std.sync.
     }
 }
 
+priv fn translate(says: std.sync.Channel<Say>, done: std.sync.Channel<Done>, bell: bloodvox.wake.Bell) needs { bloodvox.wake.Socket, std.sys.Process } {
+    while true {
+        let say = says.recv() catch { _ => return }
+        if says.is_closed() { return }
+        if say.early {
+            let text = say.provider.translate(bloodvox.keychain.load(bloodvox.proof.origin(say.provider.url)), say.text, say.before, say.into, .None, || says.is_closed()) catch { _ => "" }
+            let _ = done.try_send(.Foreseen { id: say.id, text: move text })
+            bell.ring()
+            continue
+        }
+        let told: Done = try {
+            .Said { id: say.id, line: say.line, text: say.provider.translate(bloodvox.keychain.load(bloodvox.proof.origin(say.provider.url)), say.text, say.before, say.into, .None, || says.is_closed())?, problem: "" }
+        } catch { bloodvox.proof.ProofError { what } => .Said { id: say.id, line: say.line, text: "", problem: what } }
+        let _ = done.try_send(move told)
+        bell.ring()
+    }
+}
+
+priv fn sketch(drafts: std.sync.Channel<Say>, done: std.sync.Channel<Done>, bell: bloodvox.wake.Bell) needs { bloodvox.wake.Socket, std.sys.Process } {
+    while true {
+        let say = drafts.recv() catch { _ => return }
+        if drafts.is_closed() { return }
+        let text = say.provider.translate(bloodvox.keychain.load(bloodvox.proof.origin(say.provider.url)), say.text, say.before, say.into, say.draft, || drafts.is_closed()) catch { _ => "" }
+        let _ = done.try_send(.Drafted { id: say.id, text: move text })
+        bell.ring()
+    }
+}
+
 const SAMPLE: str = "Tôi com mít code rồi pút lên GitHub."
 const SAMPLE_EN: str = "I committed the code and pushed it to GitHub."

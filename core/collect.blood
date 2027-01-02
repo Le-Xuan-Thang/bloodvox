@@ -7,10 +7,18 @@ priv fn collect(mut s: State, done: std.sync.Channel<Done>) needs { bloodvox.mac
             .NoModel { what } => settle(mut s, what)
             .Failed { what, purpose } => match purpose {
                 .Dictation => settle(mut s, what)
-                .Passage(at) => note(mut s, at, "[not transcribed: $what]")
+                .Passage(_) => {}
                 .Test => s.app.server_note = what
             }
-            .Live { id, text } => {
+            .Heard { at: _, parts, letters } => note(mut s, parts, move letters)
+            .Live { id, text, who } => {
+                if id == s.caption && s.caption != 0 && !text.is_empty() {
+                    s.app.caption = bloodvox.corrections.fix(text, s.app.corrections)
+                    s.app.caption_who = who
+                    if !s.caption_said { s.app.caption_meaning = "" }
+                    s.caption_said = true
+                    continue
+                }
                 if id != s.live.id || !s.live.on || s.app.phase != .Listening || text.is_empty() { continue }
                 text = bloodvox.corrections.fix(text, s.app.corrections)
                 if !(s.live.at_cursor && follow(mut s, text)) { s.app.heard = text }
@@ -19,6 +27,28 @@ priv fn collect(mut s: State, done: std.sync.Channel<Done>) needs { bloodvox.mac
                 s.app.downloading = .None
                 s.app.download_note = problem
                 s.app.installed = bloodvox.models.installed(s.built_in, s.mine)
+            }
+            .Said { id, line, text, problem } => {
+                if id != s.meeting_id { continue }
+                if !problem.is_empty() { s.app.problem = "$NOT_TRANSLATED $problem" } else if s.app.problem.starts_with(NOT_TRANSLATED) { s.app.problem = "" }
+                if line < s.app.meeting.lines.len() { s.app.meeting.lines[line].asked = false }
+                if s.app.meeting.explain(line, text) { write_down(mut s) }
+            }
+            .Drafted { id, text } => {
+                if id != s.draft.caption { continue }
+                s.draft.busy = false
+                if text.is_empty() { continue }
+                s.draft.meaning = text.clone()
+                if id == s.caption && s.early.caption != id { s.app.caption_meaning = move text }
+            }
+            .Foreseen { id, text } => {
+                if id != s.early.id { continue }
+                s.early.busy = false
+                s.early.meaning = text.clone()
+                if s.early.line is .Some(line) {
+                    s.early.line = .None
+                    if text.is_empty() { ask_meaning(mut s, line) } else if s.app.meeting.explain(line, text) { write_down(mut s) }
+                } else if s.early.caption == s.caption && !text.is_empty() { s.app.caption_meaning = move text }
             }
             .Tested { note } => s.app.check_note = note
             .HasKey { origin, saved } => if origin == bloodvox.proof.origin(s.app.check_url.value) {
@@ -36,7 +66,7 @@ priv fn collect(mut s: State, done: std.sync.Channel<Done>) needs { bloodvox.mac
                 text = bloodvox.corrections.fix(text, s.app.corrections)
                 match purpose {
                     .Dictation => {}
-                    .Passage(at) => { note(mut s, at, text); continue }
+                    .Passage(_) => continue
                     .Test => { s.app.server_note = "Connected. It answered in $ms ms."; continue }
                 }
                 let is_typed = !s.live.typed.is_empty()

@@ -1,0 +1,41 @@
+namespace bloodvox
+
+pub fn State.pointer(s: State) -> Option<bloodvox.subtitles.Spot> needs { bloodvox.mac.Sys } {
+    let .Some(p) = bloodvox.mac.pointer() else { return .None }
+    .Some(bloodvox.subtitles.Spot { x: p.x.to_f32(), y: s.app.screen_h - p.y.to_f32() })
+}
+
+priv fn show_hand(s: State) needs { bloodvox.mac.Sys } {
+    bloodvox.mac.point_with(match s.app.panel.zone { .Head => if s.app.panel.hold is .Some(_) { .Closed } else { .Open }, .Edge { x, y } => .Resize { x, y }, _ => .Arrow })
+}
+
+priv fn touch(mut s: State, what: bloodvox.subtitles.Touch) needs { bloodvox.mac.Sys, std.sys.Env, std.sys.Fs } {
+    match what {
+        .Over { zone } => { if s.app.panel.hold is .Some(_) { return }; s.app.panel.zone = zone }
+        .Press { zone } => if s.pointer() is .Some(at) { s.app.panel.grab(zone, at) }
+        .Release => let_go(mut s)
+    }
+    show_hand(s)
+}
+
+priv fn let_go(mut s: State) needs { bloodvox.mac.Sys, std.sys.Env, std.sys.Fs } {
+    if s.app.panel.hold is .None { return }
+    if s.pointer() is .Some(at) { s.app.panel.follow(at) }
+    s.app.panel.hold = .None
+    save(s.app)
+}
+
+priv fn carry(mut s: State) needs { bloodvox.mac.Sys, std.sys.Env, std.sys.Fs } {
+    let now = std.perf.now_ns()
+    s.app.panel.step(std.f32.min((now - s.carried).to_f32() / 1e9, 0.02))
+    s.carried = now
+    if s.app.panel.hold is .None { return }
+    if !bloodvox.mac.Sys.button_down(0, 0) { let_go(mut s); show_hand(s); return }
+    if s.pointer() is .Some(at) { s.app.panel.follow(at) }
+    show_hand(s)
+}
+
+priv fn find_frame(mut s: State) needs { bloodvox.mac.Sys } {
+    let f = s.app.panel.frame()
+    if !bloodvox.mac.is_on_a_display(bloodvox.mac.Point { x: (f.x + f.w / 2.0).to_f64(), y: (s.app.screen_h - f.y - f.h + 8.0).to_f64() }) { s.app.panel.send(s.app.subtitles, s.app.screen_w, s.app.screen_h, false) }
+}
