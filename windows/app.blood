@@ -57,10 +57,6 @@ pub struct App {
     wake_fd: i32 = -1
 }
 
-const WIDTH: f32 = 780.0
-const HEIGHT: f32 = 600.0
-const SIDE: f32 = 190.0
-
 pub const VERSION: str = "0.1.1"
 pub const REPO: str = "Le-Xuan-Thang/bloodvox"
 
@@ -75,128 +71,14 @@ pub fn address(link: Link) -> str {
     }
 }
 
-pub fn feature_name(f: bloodvox.dictation.Feature) -> str {
-    match f { .Hold => "Hold to talk", .Toggle => "Press to start and stop", .Meeting => "Meeting" }
-}
-
-priv fn feature_help(f: bloodvox.dictation.Feature) -> str {
-    match f {
-        .Hold => "Keep the keys down while you speak. Release to type."
-        .Toggle => "Press once to start, again to type. For longer text."
-        .Meeting => "Press to start a meeting, again to end it."
-    }
-}
-
-pub fn App.headline(a: App) -> str {
-    match a.phase {
-        .Loading => if a.problem.is_empty() { "Loading speech model…" } else { "Speech model unavailable" }
-        .NeedsPermission => "Allow Accessibility"
-        .Ready => if a.meeting.is_open() { "Meeting in progress" } else { "Ready" }
-        .Listening => "Listening"
-        .Writing => "Writing…"
-    }
-}
-
-pub fn App.hint(a: App) -> str {
-    if !a.problem.is_empty() { return a.problem.clone() }
-    match a.phase {
-        .NeedsPermission => return "Bloodvox needs it to see the shortcuts and type for you."
-        .Listening => return if a.active == .Hold { "Release to type, Esc to cancel" } else { "Press again to type, Esc to cancel" }
-        _ => {}
-    }
-    if a.meeting.is_open() { return "Dictation is back when the meeting ends." }
-    a.how()
-}
-
-pub fn App.how(a: App) -> str {
-    match a.hotkeys.hold {
-        .Some(h) => match a.hotkeys.toggle {
-            .Some(t) => "Hold ${h.label()}, or press ${t.label()}, and speak"
-            .None => "Hold ${h.label()} and speak"
-        }
-        .None => match a.hotkeys.toggle {
-            .Some(t) => "Press ${t.label()} and speak"
-            .None => "Set a shortcut on the Shortcuts page to dictate."
-        }
-    }
-}
-
-pub fn clock(seconds: f32) -> str {
-    let s = seconds.to_u64()
-    let rest = s % 60
-    if rest < 10 { "${s / 60}:0$rest" } else { "${s / 60}:$rest" }
-}
-
 pub fn App.scheme(a: App) -> ui.tokens.Theme { if a.look == .Light { .Light } else { .Dark } }
+
 pub fn App.colors(a: App) -> ui.Theme { if a.look == .Light { ui.Theme.light() } else { ui.Theme.dark() } }
 
 @derive(Copy) struct Pen { title: ui.StyleId, body: ui.StyleId, muted: ui.StyleId, keys: ui.StyleId, group: ui.StyleId, chip: ui.StyleId, theme: ui.tokens.Theme }
 
 pub fn draw(w: Win, a: App, mut v: ui.View<Msg>) {
     match w { .Main => draw_main(a, mut v), .Pill => draw_pill(a, mut v) }
-}
-
-priv fn tab_name(t: Tab) -> (str, str) {
-    match t {
-        .Dictate => ("Dictation", "mic")
-        .Meeting => ("Meeting", "person.2")
-        .Models => ("Models", "cpu")
-        .Shortcuts => ("Shortcuts", "keyboard")
-        .Settings => ("Settings", "gearshape")
-        .Help => ("Help", "questionmark.circle")
-    }
-}
-
-priv fn draw_main(a: App, mut v: ui.View<Msg>) {
-    let t = a.colors()
-    let pen = Pen {
-        title: v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt: 22.0 } })
-        body: v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt: 13.0 } })
-        muted: v.style(ui.Style { color: .Some(t.muted), font: ui.Font { size_pt: 12.0 } })
-        keys: v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt: 15.0 } })
-        group: v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(16.0, 4.0) })
-        chip: v.style(ui.Style { bg: .Some(t.bg), border: .Some(t.border), border_w: 1.0, radius: 7.0 })
-        theme: a.scheme()
-    }
-    let root = v.style(ui.Style { bg: .Some(t.bg) })
-    let side = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 10.0, top: 48.0, right: 10.0, bottom: 16.0 } })
-    let page = v.style(ui.Style { pad: ui.Insets { left: 28.0, top: 40.0, right: 28.0, bottom: 28.0 } })
-    v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        v.col("side", ui.Box { w: .Fixed(SIDE), h: .Fill, gap: 2.0, style: side }) { mut v =>
-            for i in 0..TABS.len() { draw_tab(TABS[i], a.tab == TABS[i], i, t, mut v) }
-            if !a.newest.is_empty() {
-                v.col("space", ui.Box { h: .Fill }) { mut _v => }
-                draw_item(TABS.len(), "Update to ${a.newest}", "arrow.down.circle.fill", t.accent, false, t, mut v, .Open(.Release))
-            }
-        }
-        v.scroll("page", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
-            match a.tab {
-                .Dictate => draw_dictate(a, pen, mut v)
-                .Meeting => draw_meeting(a, pen, mut v)
-                .Models => draw_models(a, pen, mut v)
-                .Shortcuts => draw_shortcuts(a, pen, mut v)
-                .Settings => draw_settings(a, pen, mut v)
-                .Help => draw_help(a, pen, mut v)
-            }
-        }
-    }
-}
-
-priv fn draw_tab(tab: Tab, on: bool, ix: u64, t: ui.Theme, mut v: ui.View<Msg>) {
-    let (name, symbol) = tab_name(tab)
-    draw_item(ix, name, symbol, if on { t.text } else { t.muted }, on, t, mut v, .Go(tab))
-}
-
-priv fn draw_item(ix: u64, name: str, symbol: str, ink: ui.Color, on: bool, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
-    let item = v.style(ui.Style { bg: .Some(if on { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), color: .Some(ink), radius: 7.0, font: ui.Font { size_pt: 13.0 }, pad: ui.Insets { left: 36.0, top: 8.0, right: 8.0, bottom: 8.0 } })
-    v.stack_ix(ix, ui.Box { h: .Fixed(34.0) }) { mut v =>
-        v.button_box("go", name, .Fill, .Fill, item, move msg)
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        v.row("icon", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 11.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.decorative()
-            v.system_symbol("symbol", symbol, 16.0, 13.0, 1, .Color { color: ink })
-        }
-    }
 }
 
 priv fn draw_heading(title: str, words: str, pen: Pen, mut v: ui.View<Msg>) {
@@ -449,21 +331,6 @@ priv fn draw_pill(a: App, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn length(s: str) -> u64 { let n: u64 = 0; for _ in s.chars() { n += 1 }; n }
-
-pub fn ending(text: str, most: u64) -> str {
-    let words = text.split(" ")
-    let out = ""
-    let i = words.len()
-    while i > 0 {
-        i -= 1
-        let longer = if out.is_empty() { words[i].clone() } else { "${words[i]} $out" }
-        if length(longer) > most { return "…$out" }
-        out = move longer
-    }
-    move out
-}
-
 pub fn App.pill_w(a: App) -> f32 { if a.heard.is_empty() { 300.0 } else { 460.0 } }
 
 pub fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
@@ -479,25 +346,6 @@ pub fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
     if a.downloading is .Some(_) { sh.every("download", std.time.millis(500), .Tick) }
     if a.updates { sh.every("updates", std.time.millis(86_400_000), .LookForUpdate) }
     if a.phase == .NeedsPermission || !a.window_open { sh.every("look", std.time.millis(1000), .Tick) }
-}
-
-test "clock pads seconds" {
-    assert clock(5.2) == "0:05"
-    assert clock(75.0) == "1:15"
-}
-
-test "the ending keeps whole words" {
-    assert ending("một hai ba", 20) == "một hai ba"
-    assert ending("một hai ba", 6) == "…hai ba"
-}
-
-test "the hint names the shortcuts that are on" {
-    let a = App { phase: .Ready }
-    assert a.hint() == "Hold ⌥ `, or press ⌥ 1, and speak"
-    a.hotkeys.assign(.Hold, .None)
-    assert a.hint() == "Press ⌥ 1 and speak"
-    a.hotkeys.assign(.Toggle, .None)
-    assert a.hint().starts_with("Set a shortcut")
 }
 
 test "every page draws in every state" {
