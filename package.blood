@@ -1,5 +1,3 @@
-/// Bloodvox: hold a shortcut, speak, release, and the words are typed.
-/// Speech recognition is TinyASR (`scripts/fetch-tinyasr.sh` builds it and downloads its models).
 Package {
     name: "bloodvox"
     version: "0.1.1"

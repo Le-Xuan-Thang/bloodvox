@@ -1,9 +1,7 @@
-/// Asks GitHub which release is the newest. Nothing about the user or the Mac is sent.
 namespace bloodvox.update
 
 pub enum Answer { Newer { version: str }, Current, Unknown { why: str } }
 
-/// The newest release of `repo` (`owner/name`), compared with `mine`.
 pub fn look(repo: str, mine: str) -> Answer needs { std.sys.Process } {
     let cmd = std.sys.command("/usr/bin/curl")
     for a in ["-q", "-sS", "--proto", "=https", "--connect-timeout", "4", "--max-time", "6", "-A", "bloodvox", "-w", "\n%{http_code}", "--url", "https://api.github.com/repos/$repo/releases/latest"] { std.sys.arg(mut cmd, a) }
@@ -11,9 +9,7 @@ pub fn look(repo: str, mine: str) -> Answer needs { std.sys.Process } {
     read(out.stdout, mine)
 }
 
-/// `reply` is GitHub's JSON with the status code on a line of its own after it.
 priv fn read(reply: str, mine: str) -> Answer {
-    // No release has been published yet.
     if reply.ends_with("\n404") { return .Current }
     if !reply.ends_with("\n200") { return .Unknown("GitHub did not answer. Try again later.") }
     let odd = "GitHub's answer could not be read."
@@ -29,7 +25,6 @@ priv fn read(reply: str, mine: str) -> Answer {
     .Current
 }
 
-/// `v1.2.3` or `1.2` as three numbers.
 priv fn numbers(tag: str) -> Option<[u64; 3]> {
     let text = if tag.starts_with("v") { tag[1..tag.len()].clone() } else { tag.clone() }
     let parts = text.split(".")

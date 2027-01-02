@@ -1,23 +1,16 @@
-/// The user's choices, kept as JSON in Application Support.
 namespace bloodvox.settings
 
-/// How the words reach the focused app. `Type` keeps them off the clipboard.
 @derive(Copy, Eq, Show) pub enum Insert { Paste, Type }
 @derive(Copy, Eq, Show) pub enum Look { Dark, Light }
-/// What turns speech into text: TinyASR on this Mac, or a server the user runs.
 @derive(Copy, Eq, Show) pub enum Engine { TinyAsr, Server }
 
 pub struct Settings {
-    /// A code such as `vi`, or `auto`.
     language: str = "auto"
     hotkeys: bloodvox.dictation.Hotkeys = bloodvox.dictation.Hotkeys.standard()
     insert: Insert = .Paste
     look: Look = .Dark
-    /// Show words while they are being spoken.
     live: bool = false
-    /// Ask GitHub for a newer version once a day.
     updates: bool = true
-    /// Put every dictation on the clipboard, however it was typed.
     copy: bool = true
     engine: Engine = .TinyAsr
     server_url: str = ""
@@ -29,7 +22,6 @@ const ALT: u64 = 0x2_0000
 const SHIFT: u64 = 0x4_0000
 const META: u64 = 0x8_0000
 
-/// The key code, with one bit above it for each modifier; 0 for no shortcut.
 priv fn pack(k: Option<bloodvox.dictation.Hotkey>) -> u64 {
     let .Some(h) = k else { return 0 }
     let n = h.code.to_u64()
@@ -57,7 +49,6 @@ priv fn word(v: std.json.Value, name: str) -> str {
     text.to_owned()
 }
 
-/// Unknown or missing values keep their defaults, so an old or damaged file never blocks a start.
 pub fn Settings.parse(text: str) -> Settings {
     let s = Settings {}
     let v = std.json.Value.parse(text) catch { _ => return move s }
@@ -87,7 +78,6 @@ pub fn Settings.encode(s: Settings) -> str {
     "{\"language\":${quoted(s.language)},\"engine\":\"$engine\",\"server_url\":${quoted(s.server_url)},\"server_model\":${quoted(s.server_model)},\"live\":${s.live},\"updates\":${s.updates},\"copy\":${s.copy},\"insert\":\"$insert\",\"look\":\"$look\",\"hold\":${pack(k.hold)},\"toggle\":${pack(k.toggle)},\"meeting\":${pack(k.meeting)}}\n"
 }
 
-/// Where settings and meeting transcripts live.
 pub fn folder() -> Option<str> needs { std.sys.Env } {
     let .Some(home) = std.sys.Env.var("HOME") else { return .None }
     .Some("$home/Library/Application Support/Bloodvox")

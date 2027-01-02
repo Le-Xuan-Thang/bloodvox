@@ -1,38 +1,25 @@
-/// The app: the main thread owns the windows, keyboard and microphone; one worker owns the
-/// speech engine, so the keyboard never waits for a transcription.
 namespace bloodvox
 
-/// Keep recording this long after the shortcut is released, to catch the last syllable.
 const TAIL_NS: u64 = 120_000_000
 
-/// Why something is transcribed: to type it, for the passage of a meeting that starts at `at`, or
-/// to see whether the server answers.
 @derive(Copy) enum Use { Dictation, Passage { at: u64 }, Test }
 
-/// Speech to transcribe, on the user's `server` if there is one.
 struct Job {
     pcm: Vec<f32>, language: str, among: str, server: Option<bloodvox.server.Server>, purpose: Use
-    /// Where the sound begins that the live words have not heard, when they become the result.
     rest: Option<u64> = .None
 }
 enum Done { Loaded, NoModel { what: str }, Text { text: str, ms: u64, purpose: Use }, Failed { what: str, purpose: Use }, Live { id: u64, text: str }, Fetched { pack: u64, problem: str }, Looked { answer: bloodvox.update.Answer } }
 
-/// Work for the speech task. The `Live` ones follow a dictation while it is spoken.
 enum Work { Once { job: Job }, LiveOpen { id: u64, language: str, among: str }, LiveSound { pcm: Vec<f32> }, LiveClose }
 
-/// The words of the current dictation as typed so far.
 struct LiveText {
-    /// Which dictation; words of an earlier one that arrive late are ignored.
     id: u64 = 0
     on: bool = false
-    /// Whether the cursor was in a text field at the start.
     at_cursor: bool = false
     typed: str = ""
-    /// Samples already sent to the speech task.
     sent: u64 = 0
 }
 
-/// What the download task should do. `Cancel` ends the download in progress.
 enum Fetch { Get { pack: u64 }, Cancel }
 
 struct State {
@@ -44,11 +31,9 @@ struct State {
     live: LiveText = LiveText {}
     stop_at: Option<u64> = .None
     loaded: bool = false
-    /// Where the app's own language packs are, and the user's.
     built_in: str
     mine: str
     has_icon: bool = false
-    /// Whether the app was in front at the last look, to notice when the user reopens it.
     was_active: bool = true
 }
 
@@ -72,7 +57,6 @@ priv fn work(dir: str, mine: str, jobs: std.sync.Channel<Work>, done: std.sync.C
             .LiveClose => { live.close(); live_id = 0; continue }
             .LiveSound(pcm) => {
                 if live_id == 0 { continue }
-                // Live words are a preview: if they fail, the dictation itself still reports why.
                 let text = engine.hear(mut live, pcm) catch { _ => { live_id = 0; continue } }
                 let _ = done.try_send(.Live { id: live_id, text: move text })
                 bell.ring()
@@ -84,7 +68,6 @@ priv fn work(dir: str, mine: str, jobs: std.sync.Channel<Work>, done: std.sync.C
             match job.server {
                 .Some(s) => s.transcribe(job.pcm, job.language)?
                 .None => {
-                    // Words already typed live are only completed; doing it all again would rewrite the whole text.
                     let ended = if job.rest is .Some(from) && live_id != 0 { engine.finish(mut live, job.pcm[from..job.pcm.len()])? } else { Option<str>.None }
                     match ended { .Some(t) => t, .None => engine.transcribe(job.pcm, job.language, job.among)? }
                 }
@@ -97,7 +80,6 @@ priv fn work(dir: str, mine: str, jobs: std.sync.Channel<Work>, done: std.sync.C
     }
 }
 
-/// Downloads language packs, one at a time.
 priv fn download(mine: str, wanted: std.sync.Channel<Fetch>, done: std.sync.Channel<Done>, bell: bloodvox.wake.Bell) needs { bloodvox.wake.Socket, std.sys.Fs, std.sys.Process } {
     while true {
         let next = wanted.recv() catch { _ => return }
@@ -114,7 +96,6 @@ priv fn download(mine: str, wanted: std.sync.Channel<Fetch>, done: std.sync.Chan
     }
 }
 
-/// Looks for a newer version each time it is asked.
 priv fn watch(asked: std.sync.Channel<bool>, done: std.sync.Channel<Done>, bell: bloodvox.wake.Bell) needs { bloodvox.wake.Socket, std.sys.Process } {
     while true {
         let _ = asked.recv() catch { _ => return }
@@ -123,7 +104,6 @@ priv fn watch(asked: std.sync.Channel<bool>, done: std.sync.Channel<Done>, bell:
     }
 }
 
-/// The models beside the program inside the app bundle, else `./models`.
 priv fn models_dir() -> str needs { std.sys.Env, bloodvox.mac.Sys } {
     if std.sys.Env.var("BLOODVOX_MODELS") is .Some(dir) { return dir }
     let path = bloodvox.mac.executable()
@@ -133,7 +113,6 @@ priv fn models_dir() -> str needs { std.sys.Env, bloodvox.mac.Sys } {
     "models"
 }
 
-/// A job with the user's current choice of engine and language.
 priv fn State.job(s: State, move pcm: Vec<f32>, purpose: Use) -> Job {
     let server = if s.app.engine == .Server { Option<bloodvox.server.Server>.Some(.{ url: s.app.server_url.value.clone(), model: s.app.server_model.value.clone() }) } else { Option<bloodvox.server.Server>.None }
     Job { pcm: move pcm, language: s.app.language.clone(), among: bloodvox.models.candidates(s.app.installed), server: move server, purpose }
@@ -143,8 +122,6 @@ priv fn save(a: bloodvox.app.App) needs { std.sys.Env, std.sys.Fs } {
     bloodvox.settings.save(bloodvox.settings.Settings { language: a.language.clone(), hotkeys: a.hotkeys, insert: a.insert, look: a.look, live: a.live, updates: a.updates, copy: a.copy, engine: a.engine, server_url: a.server_url.value.clone(), server_model: a.server_model.value.clone() }) catch { _ => return }
 }
 
-/// Acts on what the keyboard, the menu, the microphone and the worker have done since the last tick.
-/// `true` means quit.
 priv fn tick(mut s: State, jobs: std.sync.Channel<Work>, done: std.sync.Channel<Done>) -> bool needs { bloodvox.mac.Sys, bloodvox.wake.Socket, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let told = s.bell.hush()
     if !s.has_icon { s.has_icon = true; bloodvox.tray.show(s.bell) }
@@ -206,11 +183,8 @@ priv fn tick(mut s: State, jobs: std.sync.Channel<Work>, done: std.sync.Channel<
     false
 }
 
-/// How much new sound the live words wait for: 100 ms.
 const LIVE_STEP: u64 = 1_600
 
-/// Makes the words typed at the cursor say `text`. Once the user types or clicks the cursor may be
-/// anywhere, so nothing is changed any more and this answers `false`.
 priv fn follow(mut s: State, text: str) -> bool needs { bloodvox.mac.Sys } {
     if s.keys.touched() { return false }
     if s.live.typed == text { return true }
@@ -224,7 +198,6 @@ priv fn size_of(path: str) -> u64 needs { std.sys.Fs } {
     st.len
 }
 
-/// Takes in what the worker has finished.
 priv fn collect(mut s: State, done: std.sync.Channel<Done>) needs { bloodvox.mac.Sys, std.sys.Env, std.sys.Fs } {
     while done.try_recv() is .Ok(got) {
         match got {
@@ -295,7 +268,6 @@ priv fn begin(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.S
 
 const NO_MICROPHONE: str = "No microphone. Check Privacy & Security, Microphone."
 
-/// Back to waiting for a shortcut, with `problem` on show.
 priv fn settle(mut s: State, problem: str) {
     s.keys.complete()
     s.live.on = false
@@ -305,14 +277,12 @@ priv fn settle(mut s: State, problem: str) {
     s.app.phase = if s.loaded { .Ready } else { .Loading }
 }
 
-/// Hides the window into the menu bar, or brings it back.
 priv fn open_window(mut s: State, shown: bool) needs { bloodvox.mac.Sys } {
     s.app.window_open = shown
     s.was_active = true
     bloodvox.mac.in_dock(shown)
 }
 
-/// Where meeting transcripts go.
 priv fn meetings_dir() -> str needs { std.sys.Env } { "${bloodvox.settings.folder() ?? "."}/meetings" }
 
 priv fn flip_meeting(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
@@ -336,7 +306,6 @@ priv fn start_meeting(mut s: State) needs { bloodvox.mac.Sys, std.sys.Clock } {
     s.keys.set_meeting(true)
 }
 
-/// Cuts new sound into passages and sends the finished ones to the worker.
 priv fn hear(mut s: State, pcm: [f32], jobs: std.sync.Channel<Work>) {
     for p in s.cutter.push(pcm) { send(mut s, p, jobs) }
     s.app.meeting.heard = s.cutter.heard()
@@ -347,7 +316,6 @@ priv fn send(mut s: State, p: bloodvox.meeting.Passage, jobs: std.sync.Channel<W
     s.app.problem = "The speech model is not running. This passage was lost."
 }
 
-/// Closes the microphone and sends the sentence in progress.
 priv fn stop_hearing(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys } {
     hear(mut s, s.mic.finish(), jobs)
     if s.cutter.flush() is .Some(p) { send(mut s, p, jobs) }
@@ -360,15 +328,12 @@ priv fn end_meeting(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox
     finish_meeting(mut s)
 }
 
-/// Ends the meeting once its last passage is written down.
 priv fn finish_meeting(mut s: State) {
     if s.app.meeting.status != .Ending || s.app.meeting.waiting > 0 { return }
     s.app.meeting.status = .Ended
     s.keys.set_meeting(false)
 }
 
-/// Adds a passage to the transcript. The file is written each time, so a crash loses at most the
-/// sentence in progress.
 priv fn note(mut s: State, at: u64, text: str) needs { std.sys.Env, std.sys.Fs } {
     s.app.meeting.waiting -= 1
     if s.app.meeting.add(at, text) {
@@ -381,14 +346,12 @@ priv fn note(mut s: State, at: u64, text: str) needs { std.sys.Env, std.sys.Fs }
     finish_meeting(mut s)
 }
 
-/// Opens the transcripts folder in Finder.
 priv fn show_files() needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let dir = meetings_dir()
     std.sys.Fs.make_dir_all(dir)?
     show(dir)?
 }
 
-/// Opens a folder or a web page.
 priv fn show(what: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let cmd = std.sys.command("/usr/bin/open")
     std.sys.arg(mut cmd, what)
@@ -479,7 +442,6 @@ pub fn main() -> u8 {
                     }
                 } },
             ) {}
-            // Quitting during a meeting still writes down its last sentence.
             if s.app.meeting.status == .Live || s.app.meeting.status == .Paused { end_meeting(mut s, jobs) }
             let _ = s.mic.finish()
             std.sync.Channel.close(jobs)
