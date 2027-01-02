@@ -1,7 +1,5 @@
-/// The menu bar icon, which keeps the app within reach while its window is closed.
 namespace bloodvox.tray
 
-/// What a menu item tells the window loop through `bloodvox.wake.Bell`.
 pub const DICTATE: u8 = 2
 pub const MEETING: u8 = 3
 pub const OPEN: u8 = 4
@@ -9,7 +7,6 @@ pub const QUIT: u8 = 5
 
 const ITEMS: [(str, u8); 4] = [("Start or Stop Dictation", DICTATE), ("Start or End Meeting", MEETING), ("Open Bloodvox", OPEN), ("Quit Bloodvox", QUIT)]
 
-/// Adds the icon and its menu, for the life of the app. Call once, after a window has opened.
 pub fn show(bell: bloodvox.wake.Bell) needs { bloodvox.mac.Sys } {
     let kind = bloodvox.mac.Sys.class_new(bloodvox.mac.Sys.object_class(), c"BloodvoxMenuTarget", 0)
     let chosen = bloodvox.mac.Sys.selector(c"bloodvoxChosen:")
@@ -24,7 +21,6 @@ pub fn show(bell: bloodvox.wake.Bell) needs { bloodvox.mac.Sys } {
         defer bloodvox.mac.Sys.cf_release(words)
         let item = bloodvox.mac.Sys.menu_add(menu, words, chosen, none)
         bloodvox.mac.Sys.set_target(item, target)
-        // The callback gets only the item, so its tag carries the bell too.
         bloodvox.mac.Sys.set_tag(item, bell.hand.to_i64() * 256 + tells.to_i64())
     }
     let icon = bloodvox.mac.Sys.retain(bloodvox.mac.Sys.status_item(bloodvox.mac.Sys.status_bar(bloodvox.mac.Sys.status_bar_class()), -1.0))

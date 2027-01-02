@@ -1,11 +1,8 @@
-/// Puts a transcript into the focused app: through the clipboard and Command + V, where the text also
-/// stays, or as typed characters that never touch the clipboard.
 namespace bloodvox.paste
 
 const COMMAND: u64 = 0x10_0000
 const KEY_V: u16 = 9
 
-/// Copies `text`, marked so clipboard-history apps skip it.
 pub fn copy(text: str) -> bool needs { bloodvox.mac.Sys } {
     let .Some(words) = bloodvox.mac.string(text) else { return false }
     defer bloodvox.mac.Sys.cf_release(words)
@@ -19,7 +16,6 @@ pub fn copy(text: str) -> bool needs { bloodvox.mac.Sys } {
     bloodvox.mac.Sys.pasteboard_set(board, words, plain)
 }
 
-/// Copies `text` and presses Command + V.
 pub fn insert(text: str) -> bool needs { bloodvox.mac.Sys } {
     if !copy(text) { return false }
     press(true) && press(false)
@@ -34,10 +30,8 @@ priv fn press(down: bool) -> bool needs { bloodvox.mac.Sys } {
     true
 }
 
-/// A keyboard event carries at most this many UTF-16 units reliably.
 const UNITS: u64 = 16
 
-/// `text` as UTF-16, in pieces that never split a character.
 pub fn pieces(text: str) -> Vec<Vec<u16>> {
     let out: Vec<Vec<u16>> = []
     let now: Vec<u16> = []
@@ -54,8 +48,6 @@ pub fn pieces(text: str) -> Vec<Vec<u16>> {
     move out
 }
 
-/// Types `text` as characters. The events carry the space key: Vietnamese input apps such as EVKey
-/// compose letter keys themselves and would turn an A key with other text into a plain "a".
 pub fn type_out(text: str) -> bool needs { bloodvox.mac.Sys } {
     for piece in pieces(text) {
         for down in [true, false] {
@@ -71,18 +63,14 @@ pub fn type_out(text: str) -> bool needs { bloodvox.mac.Sys } {
 }
 
 pub const KEY_DELETE: u16 = 51
-/// More corrections than this at once are not worth the risk of a slow app losing some.
 const MOST_DELETES: u64 = 600
 
-/// How to turn typed text into other text: delete `back` characters, then type `add`.
 @derive(Eq, Show) pub struct Edit { back: u64, add: str }
 
-/// The shortest edit at the end of `old` that makes it `new`.
 pub fn edit(old: str, new: str) -> Edit {
     let a = letters(old)
     let b = letters(new)
     let same: u64 = 0
-    // The start of the last character both share; a combining mark belongs to the one before it.
     let at: u64 = 0
     let i: u64 = 0
     while i < a.len() && i < b.len() && a[i] == b[i] { i += 1 }
@@ -96,10 +84,8 @@ pub fn edit(old: str, new: str) -> Edit {
 
 priv fn letters(s: str) -> Vec<std.text.Char> { let out: Vec<std.text.Char> = []; for c in s.chars() { out.push(c) }; move out }
 priv fn is_mark(c: std.text.Char) -> bool { let u: u32 = c; u >= 0x300 && u <= 0x36f }
-/// Bytes of `c` in UTF-8.
 priv fn width(c: std.text.Char) -> u64 { let u: u32 = c; if u < 0x80 { 1 } else if u < 0x800 { 2 } else if u < 0x1_0000 { 3 } else { 4 } }
 
-/// Changes the text just typed at the cursor from `old` to `new`; `false` leaves it as it was.
 pub fn revise(old: str, new: str) -> bool needs { bloodvox.mac.Sys } {
     let e = edit(old, new)
     if e.back > MOST_DELETES { return false }

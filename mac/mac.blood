@@ -1,13 +1,10 @@
-/// The macOS calls behind the keyboard, microphone and paste modules.
 namespace bloodvox.mac
 
-/// A CoreFoundation, CoreGraphics or Objective-C object.
 @repr(transparent) @derive(Copy) pub struct Ref { priv raw: u64 }
 @repr(transparent) @derive(Copy) pub struct Class { priv raw: u64 }
 
 @repr(C) @derive(Copy) pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
 
-/// `AudioStreamBasicDescription`
 @repr(C) @derive(Copy) pub struct Format {
     rate: f64
     id: u32
@@ -20,7 +17,6 @@ namespace bloodvox.mac
     reserved: u32 = 0
 }
 
-/// `AudioQueueBuffer`, up to the fields a recorder reads.
 @repr(C) @derive(Copy) pub struct QueueBuffer { capacity: u32 = 0, pad: u32 = 0, data: u64 = 0, bytes: u32 = 0, pad2: u32 = 0 }
 
 pub extern service Sys {
@@ -106,7 +102,6 @@ pub extern service Sys {
 
 const UTF8: u32 = 0x0800_0100
 
-/// A CoreFoundation string, also usable as an `NSString`. Release with `Sys.cf_release`.
 pub fn string(text: str) -> Option<Ref> needs { Sys } {
     provide { std.mem.Arena } {
         let c = std.ffi.CStr.from_str(text) catch { _ => return .None }
@@ -114,11 +109,8 @@ pub fn string(text: str) -> Option<Ref> needs { Sys } {
     }
 }
 
-/// `RTLD_DEFAULT`
 const ANY_LIBRARY: i64 = -2
 
-/// The system's own `kCFRunLoopCommonModes`. CoreFoundation compares this one by address: an equal
-/// string made here would name a new mode that never runs, and no key or sound would arrive.
 pub fn common_modes() -> Option<Ref> needs { Sys } {
     let at = Sys.symbol(ANY_LIBRARY, c"kCFRunLoopCommonModes")
     if at == 0 { return .None }
@@ -127,7 +119,6 @@ pub fn common_modes() -> Option<Ref> needs { Sys } {
     .Some(mode)
 }
 
-/// Whether macOS lets this app see the keyboard and paste; `ask` shows the system's own dialog.
 pub fn accessibility(ask: bool) -> bool needs { Sys } {
     if !ask { return Sys.trusted() }
     let xml = std.bytes.of_str(r#"<plist version="1.0"><dict><key>AXTrustedCheckOptionPrompt</key><true/></dict></plist>"#)
@@ -138,7 +129,6 @@ pub fn accessibility(ask: bool) -> bool needs { Sys } {
     Sys.trusted_with(options)
 }
 
-/// The path of this program, or "" when it is unusually long.
 pub fn executable() -> str needs { Sys } {
     let path: [u8; 4096] = [0; 4096]
     let size: u32 = 4096
@@ -148,11 +138,8 @@ pub fn executable() -> str needs { Sys } {
     std.text.from_utf8_lossy(path[0..end])
 }
 
-/// The identifier in the app bundle's Info.plist.
 const BUNDLE_ID: str = "io.github.le-xuan-thang.bloodvox"
 
-/// Forgets the Accessibility decision for this app, then asks again. macOS ties the decision to one
-/// exact build, so after an update the old row still looks switched on while the new build is denied.
 pub fn renew_accessibility() needs { Sys, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     if Sys.trusted() { return }
     let cmd = std.sys.command("/usr/bin/tccutil")
@@ -163,7 +150,6 @@ pub fn renew_accessibility() needs { Sys, std.sys.Process } fails { std.sys.IoEr
     let _ = accessibility(true)
 }
 
-/// Shows the app in the Dock and brings it forward, or leaves only its menu bar icon.
 pub fn in_dock(shown: bool) needs { Sys } {
     let app = Sys.app(Sys.app_class())
     let _ = Sys.set_policy(app, if shown { 0 } else { 1 })
@@ -172,7 +158,6 @@ pub fn in_dock(shown: bool) needs { Sys } {
 
 pub fn is_active() -> bool needs { Sys } { Sys.is_active(Sys.app(Sys.app_class())) }
 
-/// The value of `name` on `element`; release it.
 priv fn attribute(element: Ref, name: str) -> Option<Ref> needs { Sys } {
     let .Some(key) = string(name) else { return .None }
     defer Sys.cf_release(key)
@@ -181,12 +166,9 @@ priv fn attribute(element: Ref, name: str) -> Option<Ref> needs { Sys } {
     .Some(Ref { raw: value })
 }
 
-/// Whether the keyboard focus is in a place that takes text. Apps that hide their controls from
-/// Accessibility answer `false`.
 pub fn in_text_field() -> bool needs { Sys } {
     let system = Sys.system_wide()
     defer Sys.cf_release(system)
-    // The keyboard listener shares this thread, so a hung app must not hold it up.
     let _ = Sys.element_timeout(system, 0.2)
     let .Some(field) = attribute(system, "AXFocusedUIElement") else { return false }
     defer Sys.cf_release(field)

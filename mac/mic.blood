@@ -1,14 +1,9 @@
-/// Records the default microphone as 16 kHz mono. The system's audio queue converts the rate.
-/// Samples live in memory only.
 namespace bloodvox.mic
 
 const BUFFERS: u64 = 4
-/// 50 ms of 32-bit samples.
 const BUFFER_BYTES: u32 = 3_200
-/// Two minutes; later speech is dropped.
 const MAX_SAMPLES: u64 = 1_920_000
 
-/// 32-bit float samples, one channel.
 const FORMAT: bloodvox.mac.Format = bloodvox.mac.Format { rate: 16000.0, id: 0x6c70_636d, flags: 9, packet_bytes: 4, packet_frames: 1, frame_bytes: 4, channels: 1, bits: 32 }
 
 struct Tape { pcm: Vec<f32> = [], queue: u64 = 0, level: f32 = 0.0 }
@@ -17,7 +12,6 @@ struct Tape { pcm: Vec<f32> = [], queue: u64 = 0, level: f32 = 0.0 }
 
 pub fn Mic.new() -> Mic { Mic { boxed: std.hot.box_new<Tape>(Tape {}) } }
 
-/// Starts a new recording; `false` when no microphone can be opened.
 pub fn Mic.start(m: Mic) -> bool needs { bloodvox.mac.Sys } {
     let _ = m.finish()
     let .Some(mode) = bloodvox.mac.common_modes() else { return false }
@@ -32,7 +26,6 @@ pub fn Mic.start(m: Mic) -> bool needs { bloodvox.mac.Sys } {
     true
 }
 
-/// Closes the microphone and hands over the recording.
 pub fn Mic.finish(m: Mic) -> Vec<f32> needs { bloodvox.mac.Sys } {
     let queue = std.hot.with_box_mut<Tape, u64>(m.boxed) { mut t => { let q = t.queue; t.queue = 0; q } }
     if queue != 0 {
@@ -42,10 +35,8 @@ pub fn Mic.finish(m: Mic) -> Vec<f32> needs { bloodvox.mac.Sys } {
     std.hot.with_box_mut<Tape, Vec<f32>>(m.boxed) { mut t => { t.level = 0.0; std.mem.take(mut t.pcm) } }
 }
 
-/// Takes the sound so far and keeps recording.
 pub fn Mic.drain(m: Mic) -> Vec<f32> { std.hot.with_box_mut<Tape, Vec<f32>>(m.boxed) { mut t => std.mem.take(mut t.pcm) } }
 
-/// A copy of the sound from sample `from` on. Keeps recording.
 pub fn Mic.since(m: Mic, from: u64) -> Vec<f32> {
     std.hot.with_box_mut<Tape, Vec<f32>>(m.boxed) { mut t => if from < t.pcm.len() { t.pcm.slice(from, t.pcm.len()) } else { [] } }
 }
@@ -60,7 +51,6 @@ pub fn on_audio(user: u64, queue: u64, buffer: u64, _at: u64, _packets: u32, _de
     let chunk: [f32; 800] = [0.0; 800]
     let count = std.num.min(head.bytes.to_u64() / 4, 800)
     if count > 0 { let _ = bloodvox.mac.Sys.read_samples(mut chunk, head.data, count * 4) }
-    // The user box is busy only while `Mic` itself runs, and it never pumps the run loop then.
     let live = std.hot.try_with_box_mut<Tape, bool>(user) { mut t => {
         if t.queue != queue { return false }
         let room = MAX_SAMPLES - t.pcm.len()
@@ -71,7 +61,6 @@ pub fn on_audio(user: u64, queue: u64, buffer: u64, _at: u64, _packets: u32, _de
     if live { let _ = bloodvox.mac.Sys.queue_enqueue(queue, buffer, 0, 0) }
 }
 
-/// Whether macOS accepts the recording format. Never starts the microphone.
 pub fn can_open() -> bool needs { bloodvox.mac.Sys } {
     let .Some(mode) = bloodvox.mac.common_modes() else { return false }
     let queue: u64 = 0

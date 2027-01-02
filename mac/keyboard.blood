@@ -1,11 +1,7 @@
-/// The global shortcut: a CoreGraphics event tap that feeds `PushToTalk` and swallows its key.
-/// The tap runs on the main run loop, so it must never wait: it only queues actions.
 namespace bloodvox.keyboard
 
-/// Marks the keystrokes `bloodvox.paste` sends, so the tap does not take them for the user's.
 pub const OWN_EVENT: i64 = 0x4256_4f58
 pub const USER_DATA: u32 = 42
-/// The field with the process that made the event; 0 for the keyboard itself.
 const SENDER: u32 = 41
 
 const KEYCODE: u32 = 9
@@ -18,14 +14,12 @@ const TAP_DISABLED: u32 = 0xffff_ffff
 
 struct Listener { ptt: bloodvox.dictation.PushToTalk, tap: Option<bloodvox.mac.Ref> = .None, actions: Vec<bloodvox.dictation.Action> = [], bell: bloodvox.wake.Bell, touched: bool = false }
 
-/// The listener, for the life of the app.
 @derive(Copy) pub struct Keyboard { priv boxed: u64 }
 
 pub fn Keyboard.new(hotkeys: bloodvox.dictation.Hotkeys, bell: bloodvox.wake.Bell) -> Keyboard {
     Keyboard { boxed: std.hot.box_new<Listener>(Listener { ptt: bloodvox.dictation.PushToTalk { hotkeys }, bell }) }
 }
 
-/// Starts listening. `false` until the user grants Accessibility; call again later.
 pub fn Keyboard.listen(k: Keyboard) -> bool needs { bloodvox.mac.Sys } {
     let listening = k.with { mut l => l.tap is .Some(_) }
     if listening { return true }
@@ -40,21 +34,17 @@ pub fn Keyboard.listen(k: Keyboard) -> bool needs { bloodvox.mac.Sys } {
     true
 }
 
-/// Runs `f` on the listener.
 priv fn Keyboard.with<R>(k: Keyboard, f: (mut Listener) -> R from { f }) -> R {
     std.hot.with_box_mut<Listener, R>(k.boxed, f)
 }
 
-/// Wakes the window loop when actions are waiting.
 priv fn Keyboard.ring(k: Keyboard) needs { bloodvox.wake.Socket } {
     let bell = k.with { mut l => if l.actions.is_empty() { Option<bloodvox.wake.Bell>.None } else { Option<bloodvox.wake.Bell>.Some(l.bell) } }
     if bell is .Some(b) { b.ring() }
 }
 
-/// The actions since the last call, oldest first.
 pub fn Keyboard.take(k: Keyboard) -> Vec<bloodvox.dictation.Action> { k.with { mut l => std.mem.take(mut l.actions) } }
 pub fn Keyboard.complete(k: Keyboard) { k.with { mut l => l.ptt.complete() } }
-/// Whether the user has typed or clicked since `forget_touch`, so the cursor may have moved.
 pub fn Keyboard.touched(k: Keyboard) -> bool { k.with { mut l => l.touched } }
 pub fn Keyboard.forget_touch(k: Keyboard) { k.with { mut l => l.touched = false } }
 pub fn Keyboard.set_meeting(k: Keyboard, on: bool) { k.with { mut l => l.ptt.in_meeting = on } }
@@ -65,13 +55,10 @@ pub fn Keyboard.reset(k: Keyboard) { k.with { mut l => l.ptt.hotkeys = bloodvox.
 pub fn Keyboard.hotkeys(k: Keyboard) -> bloodvox.dictation.Hotkeys { k.with { mut l => l.ptt.hotkeys } }
 pub fn Keyboard.flip(k: Keyboard) { k.with { mut l => if l.ptt.flip() is .Some(a) { l.actions.push(a) } } }
 
-/// Which of Control, Option, Shift and Command `flags` reports. The event itself is the only safe
-/// source: while a tap runs, the system's own key state is still the one from before the event.
 priv fn held_in(flags: u64) -> [bool; 4] {
     [flags & 0x4_0000 != 0, flags & 0x8_0000 != 0, flags & 0x2_0000 != 0, flags & 0x10_0000 != 0]
 }
 
-/// Feeds one event; answers whether to swallow it.
 priv fn Listener.feed(mut l: Listener, e: bloodvox.dictation.KeyEvent) -> bool {
     let swallow = l.ptt.suppresses(e)
     if l.ptt.on_key(e) is .Some(a) { l.actions.push(a) }
@@ -103,8 +90,6 @@ pub fn on_key(_proxy: u64, kind: u32, event: u64, user: u64) -> u64 needs { bloo
     event
 }
 
-/// Input methods such as EVKey take the keys this app types and send them again as their own,
-/// without the mark. Those are not the user typing.
 priv fn is_echo(code: u16, sender: i64) -> bool { sender != 0 && (code == bloodvox.dictation.SPACE || code == bloodvox.paste.KEY_DELETE) }
 
 test "only keys sent again by a program are echoes" {
