@@ -1,0 +1,162 @@
+namespace bloodvox.speakers
+
+const ALIKE: f32 = 0.5
+const ALIKE_BRIEF: f32 = 0.4
+const BRIEF: f32 = 1.5
+const ONE: f32 = 0.6
+const KNOWN: f32 = 4.0
+const TURN: u64 = 12_800
+
+pub struct Print { seconds: f32, voice: Vec<f32> }
+
+struct Person { sum: Vec<f32>, seconds: f32, same_as: Option<u64> = .None, letter: u64 = 0 }
+
+pub struct Speakers { priv people: Vec<Person> = [], priv letters: u64 = 0 }
+
+pub fn Speakers.new() -> Speakers { Speakers {} }
+
+priv fn length(v: [f32]) -> f32 { let n: f32 = 0.0; for x in v { n += x * x }; std.f32.max(std.f32.sqrt(n), 0.000001) }
+priv fn alike(a: [f32], b: [f32]) -> f32 {
+    let n: f32 = 0.0
+    for i in 0..std.num.min(a.len(), b.len()) { n += a[i] * b[i] }
+    n / length(a) / length(b)
+}
+
+priv fn has(list: [u64], x: u64) -> bool { for y in list { if y == x { return true } }; false }
+
+priv fn Speakers.root(s: Speakers, who: u64) -> u64 {
+    let k = who
+    while s.people[k].same_as is .Some(other) { k = other }
+    k
+}
+
+priv fn Speakers.nearest(s: Speakers, p: Print, not: [u64]) -> Option<u64> {
+    let best: Option<u64> = .None
+    let most: f32 = -1.0
+    for i in 0..s.people.len() {
+        if s.people[i].same_as is .Some(_) || has(not, i) { continue }
+        let a = alike(s.people[i].sum, p.voice)
+        if a > most { most = a; best = .Some(i) }
+    }
+    let .Some(k) = best else { return .None }
+    if most >= (if p.seconds < BRIEF && s.people[k].seconds >= KNOWN { ALIKE_BRIEF } else { ALIKE }) { .Some(k) } else { .None }
+}
+
+pub fn Speakers.meet(mut s: Speakers, prints: [Print]) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for p in prints {
+        let k = s.nearest(p, found) ?? s.people.len()
+        if k == s.people.len() { s.people.push(Person { sum: Vec.filled<f32>(p.voice.len(), 0.0), seconds: 0.0 }) }
+        let weight = std.f32.min(p.seconds, 10.0) / length(p.voice)
+        for i in 0..std.num.min(s.people[k].sum.len(), p.voice.len()) { s.people[k].sum[i] += p.voice[i] * weight }
+        s.people[k].seconds += p.seconds
+        found.push(k)
+        for other in 0..s.people.len() {
+            if other == k || s.people[other].same_as is .Some(_) || has(found, other) || alike(s.people[other].sum, s.people[k].sum) < ONE { continue }
+            s.join(std.num.min(other, k), std.num.max(other, k))
+            for i in 0..found.len() { found[i] = s.root(found[i]) }
+            break
+        }
+    }
+    s.name()
+    move found
+}
+
+priv fn Speakers.join(mut s: Speakers, a: u64, b: u64) {
+    for i in 0..s.people[a].sum.len() { let x = s.people[b].sum[i]; s.people[a].sum[i] += x }
+    let (seconds, letter) = (s.people[b].seconds, s.people[b].letter)
+    s.people[a].seconds += seconds
+    if s.people[a].letter == 0 || (letter != 0 && letter < s.people[a].letter) { s.people[a].letter = letter }
+    s.people[b].same_as = .Some(a)
+}
+
+priv fn Speakers.name(mut s: Speakers) {
+    let first: u64 = 0
+    for i in 0..s.people.len() { if s.people[i].seconds > s.people[first].seconds { first = i } }
+    for i in 0..s.people.len() {
+        if s.people[i].same_as is .Some(_) || s.people[i].letter != 0 { continue }
+        if s.people[i].seconds >= KNOWN || (s.letters == 0 && i == first) { s.letters += 1; s.people[i].letter = s.letters }
+    }
+}
+
+pub fn Speakers.table(s: Speakers) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.people.len() { out.push(s.people[s.root(i)].letter) }
+    move out
+}
+
+pub fn Speakers.guess(s: Speakers, p: Print) -> u64 {
+    let .Some(k) = s.nearest(p, []) else { return 0 }
+    s.people[k].letter
+}
+
+pub fn letter(n: u64) -> str {
+    if n == 0 { return "" }
+    let out = ""
+    out.push_char(std.text.Char((65 + (n - 1) % 26).to_u32()))
+    move out
+}
+
+@derive(Copy, Eq, Show) pub struct Turn { from: u64, to: u64, who: Option<u64> }
+
+pub fn turns(who: [Option<u64>], step: f32, len: u64) -> Vec<Turn> {
+    let runs: Vec<Turn> = []
+    for i in 0..who.len() {
+        if who[i] is .None { continue }
+        let (from, to) = ((i.to_f32() * step).to_u64(), std.num.min(((i + 1).to_f32() * step).to_u64(), len))
+        let n = runs.len()
+        if n > 0 && runs[n - 1].who == who[i] { runs[n - 1].to = to } else { runs.push(Turn { from, to, who: who[i] }) }
+    }
+    while runs.len() > 1 {
+        let short: u64 = 0
+        for i in 0..runs.len() { if runs[i].to - runs[i].from < runs[short].to - runs[short].from { short = i } }
+        if runs[short].to - runs[short].from >= TURN { break }
+        let rest: Vec<Turn> = []
+        for i in 0..runs.len() {
+            if i == short { continue }
+            let n = rest.len()
+            if n > 0 && rest[n - 1].who == runs[i].who { rest[n - 1].to = runs[i].to } else { rest.push(runs[i]) }
+        }
+        runs = move rest
+    }
+    if runs.is_empty() { return [Turn { from: 0, to: len, who: .None }] }
+    for i in 1..runs.len() {
+        let middle = (runs[i - 1].to + runs[i].from) / 2
+        runs[i - 1].to = middle
+        runs[i].from = middle
+    }
+    runs[0].from = 0
+    runs[runs.len() - 1].to = len
+    move runs
+}
+
+test "voices get letters as they become known" {
+    let s = Speakers {}
+    assert s.meet([Print { seconds: 2.0, voice: [1.0, 0.0, 0.0] }]) == [0]
+    assert s.table() == [1]
+    assert s.meet([Print { seconds: 3.0, voice: [0.0, 1.0, 0.0] }]) == [1] && s.table() == [1, 0]
+    assert s.meet([Print { seconds: 3.0, voice: [0.1, 0.9, 0.0] }, Print { seconds: 1.0, voice: [0.9, 0.1, 0.0] }]) == [1, 0]
+    assert s.table() == [1, 2] && letter(2) == "B" && letter(0) == ""
+    assert s.guess(Print { seconds: 1.0, voice: [0.0, 2.0, 0.1] }) == 2 && s.guess(Print { seconds: 1.0, voice: [0.0, 0.0, 1.0] }) == 0
+}
+
+test "two voices at once are never one person" {
+    let s = Speakers {}
+    assert s.meet([Print { seconds: 2.0, voice: [1.0, 0.0] }, Print { seconds: 2.0, voice: [1.0, 0.1] }]) == [0, 1]
+}
+
+test "two people who turn out to be one keep the first letter" {
+    let s = Speakers {}
+    let _ = s.meet([Print { seconds: 6.0, voice: [1.0, 0.0] }])
+    let _ = s.meet([Print { seconds: 6.0, voice: [0.45, 0.9] }])
+    assert s.table() == [1, 2]
+    assert s.meet([Print { seconds: 9.0, voice: [0.8, 0.75] }]).len() == 1
+    assert s.table() == [1, 1]
+}
+
+test "a passage is cut between its speakers, and a short word does not cut it" {
+    let who: Vec<Option<u64>> = []
+    for i in 0..100u64 { who.push(if i < 40 { .Some(0) } else if i < 50 { .None } else if i == 70 { .Some(0) } else { .Some(1) }) }
+    assert turns(who, 1000.0, 100_500) == [Turn { from: 0, to: 45_000, who: .Some(0) }, Turn { from: 45_000, to: 100_500, who: .Some(1) }]
+    assert turns([.None, .None], 1000.0, 2_000) == [Turn { from: 0, to: 2_000, who: .None }]
+}
