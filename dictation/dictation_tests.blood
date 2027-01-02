@@ -61,7 +61,7 @@ test "a busy app ignores the shortcut until it completes" {
     assert p.on_key(code(SPACE, .Down)) == .Some(.Start { by: .Hold })
 }
 
-test "escape and a lost keyboard cancel only while listening" {
+test "escape cancels only while listening" {
     let p = fresh(.Hold)
     assert !p.suppresses(code(ESCAPE, .Down))
     assert p.on_key(code(ESCAPE, .Down)) == .None
@@ -70,9 +70,27 @@ test "escape and a lost keyboard cancel only while listening" {
     assert p.suppresses(code(ESCAPE, .Down))
     assert p.on_key(code(ESCAPE, .Down)) == .Some(.Cancel)
     assert p.on_key(code(SPACE, .Up)) == .None
+}
+
+test "a lost keyboard never ends a dictation" {
+    let p = fresh(.Hold)
+    p.hold(ALT)
     let _ = p.on_key(code(SPACE, .Down))
-    assert p.on_key(KeyEvent { key: .Reset }) == .Some(.Cancel)
     assert p.on_key(KeyEvent { key: .Reset }) == .None
+    assert p.on_key(code(SPACE, .Up)) == .Some(.Stop)
+    p.complete()
+    p.hold(ALT)
+    let _ = p.on_key(code(SPACE, .Down))
+    assert p.on_key(KeyEvent { key: .Reset }) == .None
+    p.hold(ALT)
+    assert p.on_key(code(SPACE, .Down)) == .None
+    assert p.on_key(code(SPACE, .Up)) == .Some(.Stop)
+    let t = fresh(.Toggle)
+    t.hold(ALT)
+    let _ = t.on_key(code(SPACE, .Down))
+    assert t.on_key(KeyEvent { key: .Reset }) == .None
+    t.hold(ALT)
+    assert t.on_key(code(SPACE, .Down)) == .Some(.Stop)
 }
 
 test "recording takes a usable combination without starting a dictation" {

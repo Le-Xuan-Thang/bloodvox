@@ -127,11 +127,8 @@ pub fn PushToTalk.on_key(mut p: PushToTalk, e: KeyEvent) -> Option<Action> {
     match e.key {
         .Reset => {
             p.held = [false; 4]
-            p.down = .None
-            p.armed = false
-            if p.state != .Listening { return .None }
-            p.state = .Idle
-            .Some(.Cancel)
+            if p.state != .Listening || p.active != .Hold { p.down = .None; p.armed = false }
+            .None
         }
         .Code(c) if p.recording is .Some(_) => if e.state == .Down { p.record(c) } else { .None }
         .Code(c) if c == ESCAPE && e.state == .Down && p.state == .Listening => {

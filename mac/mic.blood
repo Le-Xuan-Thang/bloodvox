@@ -2,11 +2,15 @@ namespace bloodvox.mic
 
 const BUFFERS: u64 = 4
 const BUFFER_BYTES: u32 = 3_200
-const MAX_SAMPLES: u64 = 1_920_000
 
 const FORMAT: bloodvox.mac.Format = bloodvox.mac.Format { rate: 16000.0, id: 0x6c70_636d, flags: 9, packet_bytes: 4, packet_frames: 1, frame_bytes: 4, channels: 1, bits: 32 }
 
 struct Tape { pcm: Vec<f32> = [], queue: u64 = 0, level: f32 = 0.0 }
+
+priv fn Tape.take(mut t: Tape, chunk: [f32]) {
+    for x in chunk { t.pcm.push(x) }
+    t.level = bloodvox.audio.level(chunk)
+}
 
 @derive(Copy) pub struct Mic { priv boxed: u64 }
 
@@ -53,9 +57,7 @@ pub fn on_audio(user: u64, queue: u64, buffer: u64, _at: u64, _packets: u32, _de
     if count > 0 { let _ = bloodvox.mac.Sys.read_samples(mut chunk, head.data, count * 4) }
     let live = std.hot.try_with_box_mut<Tape, bool>(user) { mut t => {
         if t.queue != queue { return false }
-        let room = MAX_SAMPLES - t.pcm.len()
-        for x in chunk[0..std.num.min(count, room)] { t.pcm.push(x) }
-        t.level = bloodvox.audio.level(chunk[0..count])
+        t.take(chunk[0..count])
         true
     } } ?? false
     if live { let _ = bloodvox.mac.Sys.queue_enqueue(queue, buffer, 0, 0) }
@@ -69,4 +71,11 @@ pub fn can_open() -> bool needs { bloodvox.mac.Sys } {
     let ok = bloodvox.mac.Sys.queue_buffer(queue, BUFFER_BYTES, mut buffer) == 0
     let _ = bloodvox.mac.Sys.queue_dispose(queue, true)
     ok
+}
+
+test "a recording keeps everything after two minutes" {
+    let t = Tape {}
+    let chunk = Vec.filled<f32>(800, 0.1)
+    for _ in 0..3_600u64 { t.take(chunk) }
+    assert t.pcm.len() == 180 * 16_000
 }

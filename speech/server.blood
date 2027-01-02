@@ -39,7 +39,7 @@ pub fn wav(pcm: [f32]) -> std.bytes.Bytes {
 pub fn Server.transcribe(s: Server, pcm: [f32], language: str) -> str needs { std.sys.Process } fails { bloodvox.asr.AsrError } {
     if !is_address(s.url) { fail bloodvox.asr.AsrError { what: "Set the address of your server on the Models page." } }
     let cmd = std.sys.command("/usr/bin/curl")
-    for a in ["-q", "-sS", "--fail-with-body", "--proto", "=http,https", "--connect-timeout", "5", "--max-time", "90", "--url", endpoint(s.url), "--form-string", "response_format=json"] { std.sys.arg(mut cmd, a) }
+    for a in ["-q", "-sS", "--fail-with-body", "--proto", "=http,https", "--connect-timeout", "5", "--max-time", "${patience(pcm.len())}", "--url", endpoint(s.url), "--form-string", "response_format=json"] { std.sys.arg(mut cmd, a) }
     if !s.model.trim().is_empty() { std.sys.arg(mut cmd, "--form-string"); std.sys.arg(mut cmd, "model=${s.model.trim()}") }
     if language != "auto" { std.sys.arg(mut cmd, "--form-string"); std.sys.arg(mut cmd, "language=$language") }
     std.sys.arg(mut cmd, "-F")
@@ -50,6 +50,8 @@ pub fn Server.transcribe(s: Server, pcm: [f32], language: str) -> str needs { st
     if out.status != .Code(0) { fail bloodvox.asr.AsrError { what: "Your server: ${reason(out.stderr)}" } }
     reply(out.stdout)?
 }
+
+priv fn patience(samples: u64) -> u64 { 90 + samples / 16_000 }
 
 priv fn reason(err: str) -> str {
     let lines = err.trim().lines()
@@ -77,6 +79,8 @@ test "addresses are completed" {
     assert endpoint("http://h/inference") == "http://h/inference"
     assert is_address("http://localhost:1") && !is_address("file:///etc/passwd") && !is_address("http://")
 }
+
+test "long speech gets more time" { assert patience(0) == 90 && patience(16_000 * 600) == 690 }
 
 test "wav has a header and clipped samples" {
     let b = wav([0.0, 2.0, -1.0])
