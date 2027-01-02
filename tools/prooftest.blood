@@ -1,0 +1,27 @@
+namespace bloodvox.tools.prooftest
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 3 { std.sys.Stdio.eprintln("prooftest URL MODEL [short] [into=LANGUAGE] TEXT..."); return 2 }
+        let p = bloodvox.proof.Provider { url: args[0].clone(), model: args[1].clone() }
+        let key = bloodvox.keychain.load(bloodvox.proof.origin(p.url))
+        let into = ""
+        let failed: u8 = 0
+        for text in args[2..args.len()] {
+            if text == "short" { p.brief = true; continue }
+            if text.starts_with("into=") { into = text[5..text.len()].clone(); continue }
+            let t0 = std.perf.now_ns()
+            let said = try {
+                if into.is_empty() {
+                    let r = p.check(key, text, [], || false)?
+                    let out = r.text()
+                    for i in 0..r.marks.len() { out.push("\n    ${r.marks[i].sure}: ${r.wrong(i)} -> ${r.marks[i].right}") }
+                    move out
+                } else { p.translate(key, text, [], into, .None, || false)? }
+            } catch { bloodvox.proof.ProofError { what } => { failed = 1; "FAILED: $what" } }
+            std.sys.Stdio.write_out("${(std.perf.now_ns() - t0) / 1_000_000} ms  $said\n") catch { _ => return 1 }
+        }
+        failed
+    }
+}
