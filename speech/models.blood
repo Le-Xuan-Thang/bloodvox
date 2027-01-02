@@ -1,10 +1,7 @@
-/// The TinyASR language packs: which exist, which are installed, and how to fetch one.
 namespace bloodvox.models
 
-/// One downloadable pack. `sum` is the SHA-256 of the compressed file, `mb` its size.
 pub struct Pack { file: str, mb: u64, sum: str, codes: str, names: str }
 
-/// The first two come with the app.
 pub const BUILT_IN: u64 = 2
 pub const PACKS: [Pack; 37] = [
     Pack { file: "vi.tzf", mb: 37, sum: "57435cb0ccc03aabd571b15fe550dcb5474f7abc75d4e7f541aaa7d5cf6d25fe", codes: "vi", names: "Vietnamese" },
@@ -46,7 +43,6 @@ pub const PACKS: [Pack; 37] = [
     Pack { file: "am.tzf", mb: 37, sum: "51a75b6df8bdc1b1d220015c5a9849499dfe63b8e1c59b7e9d4fa5777f6bb827", codes: "am", names: "Amharic" },
 ]
 
-/// A fixed revision, so the checksums above always match.
 const SOURCE: str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models"
 
 pub struct Language { code: str, name: str }
@@ -59,35 +55,29 @@ pub fn Pack.languages(p: Pack) -> Vec<Language> {
     move out
 }
 
-/// The pack that recognizes `code`.
 pub fn pack_for(code: str) -> Option<u64> {
     for i in 0..PACKS.len() { for l in PACKS[i].languages() { if l.code == code { return .Some(i) } } }
     .None
 }
 
-/// Every language of the installed packs, in catalogue order.
 pub fn languages(installed: [bool]) -> Vec<Language> {
     let out: Vec<Language> = []
     for i in 0..PACKS.len() { if i < installed.len() && installed[i] { for l in PACKS[i].languages() { out.push(Language { code: l.code.clone(), name: l.name.clone() }) } } }
     move out
 }
 
-/// The languages automatic detection chooses among: English, Vietnamese and what the user added.
-/// Fewer candidates make fewer mistakes, so Russian and Ukrainian, which share the English pack, stay out.
 pub fn candidates(installed: [bool]) -> str {
     let out = "en,vi"
     for i in BUILT_IN..PACKS.len() { if i < installed.len() && installed[i] { out.push(","); out.push(PACKS[i].codes) } }
     move out
 }
 
-/// Which packs exist in the app or in the user's folder `mine`.
 pub fn installed(built_in: str, mine: str) -> Vec<bool> needs { std.sys.Fs } {
     let out: Vec<bool> = []
     for p in PACKS { out.push((std.sys.Fs.exists("$built_in/${p.file}") ?? false) || (std.sys.Fs.exists("$mine/${p.file}") ?? false)) }
     move out
 }
 
-/// Where a download in progress grows.
 pub fn part(mine: str, ix: u64) -> str { "$mine/${PACKS[ix].file}.part.gz" }
 
 pub struct FetchError { what: str }
@@ -98,7 +88,6 @@ priv fn tool(argv: [str]) -> std.sys.Command {
     move cmd
 }
 
-/// Downloads pack `ix` into `mine`, checks it and unpacks it. `stop` is asked several times a second.
 pub fn fetch(mine: str, ix: u64, stop: || -> bool) needs { std.sys.Fs, std.sys.Process } fails { FetchError, std.sys.IoError, std.sys.Nonzero } {
     let p = PACKS[ix]
     let gz = part(mine, ix)

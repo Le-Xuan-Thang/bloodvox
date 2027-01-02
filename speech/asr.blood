@@ -1,9 +1,6 @@
-/// Speech to text with TinyASR: one pack per language, and `tinylid` to tell them apart.
 namespace bloodvox.asr
 
 pub const RATE: u64 = 16_000
-/// Silence added at both ends. Without it TinyASR drops the first words of a clip that starts
-/// abruptly, which a push-to-talk recording always does.
 const PAD: u64 = 4_800
 const BEAM: u32 = 4
 
@@ -38,7 +35,6 @@ shareable extern service Tiny {
 
 struct Opened { file: str, models: Models }
 
-/// The language detector, and the packs used so far; each loads at its first use. Free with `close`.
 pub linear struct Engine { priv dir: str, priv mine: str, priv open: Vec<Opened>, priv lid: Lid, priv threads: u32 }
 
 priv fn c_text(buf: [u8]) -> str {
@@ -47,7 +43,6 @@ priv fn c_text(buf: [u8]) -> str {
     std.text.from_utf8_lossy(buf[0..end])
 }
 
-/// Opens the engine. Packs come from `dir` inside the app, or from the user's folder `mine`.
 pub fn Engine.open(dir: str, mine: str, threads: u32) -> Engine needs { Tiny, std.sys.Fs } fails { AsrError, std.sys.IoError } {
     let lid_bytes = std.sys.Fs.read("$dir/tinylid.bin")?
     let vad = std.sys.Fs.read("$dir/silero_vad.onnx")?
@@ -57,7 +52,6 @@ pub fn Engine.open(dir: str, mine: str, threads: u32) -> Engine needs { Tiny, st
     Engine { dir: dir.clone(), mine: mine.clone(), open: [], lid, threads }
 }
 
-/// The pack that recognizes `code`, loaded.
 pub fn Engine.pack(mut e: Engine, code: str) -> Models needs { Tiny, std.sys.Fs } fails { AsrError } {
     let .Some(ix) = bloodvox.models.pack_for(code) else { fail AsrError { what: "No language pack for $code." } }
     let file = bloodvox.models.PACKS[ix].file
@@ -82,7 +76,6 @@ pub fn Engine.close(move e: Engine) needs { Tiny } {
     Tiny.lid_free(lid)
 }
 
-/// The language spoken in `pcm`, one of the comma-separated `among`, or `None` when nobody speaks.
 pub fn Engine.detect(e: Engine, pcm: [f32], among: str) -> Option<str> needs { Tiny } {
     let code: [u8; 32] = [0; 32]
     let p: f32 = 0.0
@@ -94,13 +87,11 @@ pub fn Engine.detect(e: Engine, pcm: [f32], among: str) -> Option<str> needs { T
     .Some(base(c_text(code)))
 }
 
-/// `zh-Hans` and `zh_Hans` are both `zh`.
 priv fn base(code: str) -> str {
     let at = code.find("-") catch { _ => return code.clone() }
     code[0..at].clone()
 }
 
-/// The pack's own name for `code`: `zh` may be called `zh-Hans` in it.
 priv fn code_in(m: Models, code: str) -> str needs { Tiny } {
     for i in 0..Tiny.lang_count(m) {
         let name = Tiny.lang(m, i).to_str() catch { _ => continue }
@@ -109,8 +100,6 @@ priv fn code_in(m: Models, code: str) -> str needs { Tiny } {
     code.clone()
 }
 
-/// The words in 16 kHz mono `pcm`; empty when there is no speech. `language` is a code, or `auto` to
-/// choose one of the comma-separated `among`.
 pub fn Engine.transcribe(mut e: Engine, pcm: [f32], language: str, among: str) -> str needs { Tiny, std.sys.Fs } fails { AsrError } {
     let padded: Vec<f32> = Vec.with_capacity(pcm.len() + 2 * PAD)
     for _ in 0..PAD { padded.push(0.0) }
@@ -136,7 +125,6 @@ pub fn Engine.transcribe(mut e: Engine, pcm: [f32], language: str, among: str) -
     move text
 }
 
-/// Appends the `"text"` of each word in one JSON piece, separated by single spaces.
 pub fn append_words(mut out: str, piece: str) fails { AsrError } {
     let words = std.json.Value.parse(piece) catch { _ => fail AsrError { what: "the engine returned bad JSON" } }
     add_words(mut out, words)
@@ -148,23 +136,19 @@ priv fn add_words(mut out: str, words: std.json.Value) {
         let .Some(field) = word.get_view("text") else { continue }
         let .Some(t) = field.as_str_view() else { continue }
         if t.trim().is_empty() { continue }
-        // Chinese characters and Khmer syllables join the word before them.
         let joined = if word.get_view("join") is .Some(j) { j.as_bool() == .Some(true) } else { false }
         if !out.is_empty() && !joined { out.push(" ") }
         out.push(t.trim())
     }
 }
 
-/// Words while they are being spoken. `open` is empty until the language is known.
 pub struct Live { priv open: Option<Session> = .None, priv waiting: Vec<f32> = [], priv language: str, priv among: str, priv tried: u64 = 0, priv sure: str = "", priv shown: str = "", priv steady: bloodvox.steady.Steady = bloodvox.steady.Steady.new() }
 
-/// Sound needed before guessing the language, and between guesses.
 const GUESS: u64 = 24_000
 const GUESS_AGAIN: u64 = 8_000
 
 pub fn Live.new(language: str, among: str) -> Live { Live { language: language.clone(), among: among.clone(), waiting: Vec.filled<f32>(PAD, 0.0) } }
 
-/// Takes in more sound and returns all the words so far. The last few can still change.
 pub fn Engine.hear(mut e: Engine, mut l: Live, pcm: [f32]) -> str needs { Tiny, std.sys.Fs } fails { AsrError } {
     for x in pcm { l.waiting.push(x) }
     if l.open is .None {
@@ -191,8 +175,6 @@ pub fn Engine.hear(mut e: Engine, mut l: Live, pcm: [f32]) -> str needs { Tiny, 
     l.steady.next(l.sure, l.shown)
 }
 
-/// The rest of the sound has come: settles the last words and returns the whole text. Settled words
-/// stay as they are, so only the end changes. `.None` when no language was found yet.
 pub fn Engine.finish(mut e: Engine, mut l: Live, rest: [f32]) -> Option<str> needs { Tiny, std.sys.Fs } fails { AsrError } {
     let _ = e.hear(mut l, rest)?
     let .Some(session) = l.open else { return .None }
@@ -204,7 +186,6 @@ pub fn Engine.finish(mut e: Engine, mut l: Live, rest: [f32]) -> Option<str> nee
     .Some(l.shown.clone())
 }
 
-/// Takes in the engine's news. Without any, the words shown stay.
 priv fn Live.read(mut l: Live, events: str) fails { AsrError } {
     let list = std.json.Value.parse(events) catch { _ => fail AsrError { what: "the engine returned bad JSON" } }
     for i in 0..list.len() {
@@ -218,7 +199,6 @@ priv fn Live.read(mut l: Live, events: str) fails { AsrError } {
             let text = l.sure.clone()
             add_words(mut text, open)
             if event.get_view("tail") is .Some(tail) { add_words(mut text, tail) }
-            // Dots after a word that can still change only flicker; the final words bring the real ones.
             while text.len() > l.sure.len() && text.ends_with(".") { text = text[0..text.len() - 1].clone() }
             l.shown = move text
         }

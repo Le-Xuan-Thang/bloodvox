@@ -1,16 +1,11 @@
-/// Keeps live text calm. The engine changes its mind about commas, capitals and numbers many times
-/// before a sentence is settled, and each change far back would delete and retype all that follows.
 namespace bloodvox.steady
 
-/// A change that deletes at most this many characters is shown at once.
 const NEAR: u64 = 16
-/// How many looks (100 ms each) a change further back must last.
 const PATIENCE: u64 = 10
 
 pub struct Steady { priv shown: str = "", priv held: u64 = 0 }
 pub fn Steady.new() -> Steady { Steady {} }
 
-/// What to show for `text`, whose first part `sure` is settled.
 pub fn Steady.next(mut s: Steady, sure: str, text: str) -> str {
     let calm = keep_marks(s.shown, sure, text)
     let e = bloodvox.paste.edit(s.shown, calm)
@@ -21,7 +16,6 @@ pub fn Steady.next(mut s: Steady, sure: str, text: str) -> str {
     move calm
 }
 
-/// `text`, but words that differ from `old` only in marks or capitals stay as in `old` until settled.
 priv fn keep_marks(old: str, sure: str, text: str) -> str {
     if old.is_empty() { return text.clone() }
     let before = old.split(" ")
@@ -42,7 +36,6 @@ priv fn bare(word: str) -> str {
     while !w.is_empty() && is_mark(w.byte(w.len() - 1)) { w = w[0..w.len() - 1] }
     w.lower()
 }
-/// `, . ! ? : ;`
 priv fn is_mark(b: u8) -> bool { b == 44 || b == 46 || b == 33 || b == 63 || b == 58 || b == 59 }
 
 test "marks and capitals wait until the words are settled" {
