@@ -113,7 +113,7 @@ priv fn models_dir() -> str needs { std.sys.Env, bloodvox.mac.Sys } {
     "models"
 }
 
-priv fn State.job(s: State, move pcm: Vec<f32>, purpose: Use) -> Job {
+pub fn State.job(s: State, move pcm: Vec<f32>, purpose: Use) -> Job {
     let server = if s.app.engine == .Server { Option<bloodvox.server.Server>.Some(.{ url: s.app.server_url.value.clone(), model: s.app.server_model.value.clone() }) } else { Option<bloodvox.server.Server>.None }
     Job { pcm: move pcm, language: s.app.language.clone(), among: bloodvox.models.candidates(s.app.installed), server: move server, purpose }
 }

@@ -108,7 +108,7 @@ pub fn App.hint(a: App) -> str {
     a.how()
 }
 
-priv fn App.how(a: App) -> str {
+pub fn App.how(a: App) -> str {
     match a.hotkeys.hold {
         .Some(h) => match a.hotkeys.toggle {
             .Some(t) => "Hold ${h.label()}, or press ${t.label()}, and speak"
@@ -127,8 +127,8 @@ pub fn clock(seconds: f32) -> str {
     if rest < 10 { "${s / 60}:0$rest" } else { "${s / 60}:$rest" }
 }
 
-priv fn App.scheme(a: App) -> ui.tokens.Theme { if a.look == .Light { .Light } else { .Dark } }
-priv fn App.colors(a: App) -> ui.Theme { if a.look == .Light { ui.Theme.light() } else { ui.Theme.dark() } }
+pub fn App.scheme(a: App) -> ui.tokens.Theme { if a.look == .Light { .Light } else { .Dark } }
+pub fn App.colors(a: App) -> ui.Theme { if a.look == .Light { ui.Theme.light() } else { ui.Theme.dark() } }
 
 @derive(Copy) struct Pen { title: ui.StyleId, body: ui.StyleId, muted: ui.StyleId, keys: ui.StyleId, group: ui.StyleId, chip: ui.StyleId, theme: ui.tokens.Theme }
 
@@ -464,7 +464,7 @@ pub fn ending(text: str, most: u64) -> str {
     move out
 }
 
-priv fn App.pill_w(a: App) -> f32 { if a.heard.is_empty() { 300.0 } else { 460.0 } }
+pub fn App.pill_w(a: App) -> f32 { if a.heard.is_empty() { 300.0 } else { 460.0 } }
 
 pub fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
     sh.window_with(.Main, "Bloodvox", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(WIDTH, HEIGHT), min: .Some(ui.Size.new(WIDTH, 460.0)), close: .Ask, visible: a.window_open }, theme: a.scheme(), capacity: 1024 })
