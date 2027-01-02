@@ -7,7 +7,9 @@ app="build/Bloodvox.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources/models"
 blood build bloodvox.main --opt 3 -o "$app/MacOS/bloodvox"
 cp models/vi.tzf models/en-ru-uk.tzf models/tinylid.bin models/silero_vad.onnx "$app/Resources/models/"
-cp vendor/TINYASR-LICENSE LICENSE "$app/Resources/"
+rm -rf "$app/Resources/models/voices"
+cp -R models/voices "$app/Resources/models/"
+cp vendor/TINYASR-LICENSE LICENSE assets/VOICES-NOTICE "$app/Resources/"
 cp assets/icon.icns "$app/Resources/icon.icns"
 cat > "$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -1,0 +1,13 @@
+The models in models/voices tell the speakers of a meeting apart.
+
+They are Core ML conversions by Fluid Inference, unchanged here, of the speaker segmentation and
+speaker embedding models of pyannote/speaker-diarization-community-1. The embedding model comes from
+WeSpeaker. License: Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/
+
+Files:     https://huggingface.co/FluidInference/speaker-diarization-coreml
+Original:  https://huggingface.co/pyannote/speaker-diarization-community-1
+WeSpeaker: https://github.com/wenet-e2e/wespeaker
+
+Plaquet and Bredin, "Powerset multi-class cross entropy loss for neural speaker diarization",
+Interspeech 2023. Wang et al., "Wespeaker: A research and production oriented speaker embedding
+learning toolkit", ICASSP 2023.

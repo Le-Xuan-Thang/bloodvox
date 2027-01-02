@@ -19,8 +19,11 @@ Package {
             "NSMenu", "addItemWithTitle:action:keyEquivalent:", "setMenu:", "setTarget:", "setTag:", "tag"
             "NSApplication", "sharedApplication", "setActivationPolicy:", "activateIgnoringOtherApps:", "isActive"
             "NSCursor", "arrowCursor", "openHandCursor", "closedHandCursor", "frameResizeCursorFromPosition:inDirections:", "set"
+            "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "NSURL", "fileURLWithPath:isDirectory:", "NSNumber", "numberWithInteger:", "NSMutableArray", "addObject:", "NSMutableDictionary", "dictionary", "setObject:forKey:"
+            "MLModelConfiguration", "setComputeUnits:", "MLModel", "modelWithContentsOfURL:configuration:error:", "MLMultiArray", "initWithShape:dataType:error:", "dataPointer", "count", "dataType"
+            "MLFeatureValue", "featureValueWithMultiArray:", "MLDictionaryFeatureProvider", "initWithDictionary:error:", "predictionFromFeatures:error:", "featureValueForName:", "multiArrayValue"
         ]
         common: Link { libs: ["tinyasr"], lib_dirs: ["vendor/lib"] }
-        macos: Link { frameworks: ["AppKit", "ApplicationServices", "AudioToolbox", "CoreAudio", "CoreFoundation"] }
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "AudioToolbox", "CoreAudio", "CoreFoundation", "CoreML"] }
     }
 }
