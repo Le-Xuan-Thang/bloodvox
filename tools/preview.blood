@@ -5,20 +5,38 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let name = if args.len() > 0 { args[0].clone() } else { "listening" }
         let phase: bloodvox.app.Phase = match name { "writing" => .Writing, "ready" => .Ready, "listening" => .Listening, _ => .Ready }
-        let tab: bloodvox.app.Tab = match name { "shortcuts" => .Shortcuts, "models" => .Models, "server" => .Models, "meeting" => .Meeting, "settings" => .Settings, "update" => .Settings, "help" => .Help, _ => .Dictate }
+        let tab: bloodvox.app.Tab = match name { "shortcuts" => .Shortcuts, "models" => .Models, "server" => .Models, "meeting" => .Meeting, "subtitles" => .Meeting, "corrections" => .Corrections, "check" => .Corrections, "language-model" => .Models, "settings" => .Settings, "update" => .Settings, "help" => .Help, _ => .Dictate }
         let a = bloodvox.app.App { tab, phase, look: if args.len() > 1 { .Light } else { .Dark }, level: 0.8, seconds: 7.0, last: "Ngày mai mình họp lúc chín giờ sáng, nhớ mang laptop nhé.", last_ms: 118 }
         a.installed = Vec.filled<bool>(bloodvox.models.PACKS.len(), false)
         for i in 0..3u64 { a.installed[i] = true }
+        if tab == .Corrections { for (wrong, right) in [("pun ri quét", "pull request"), ("đíp loi", "deploy"), ("com mít, comicker", "commit")] { let _ = bloodvox.corrections.add(mut a.corrections, wrong, right) } }
+        if name == "check" || name == "language-model" { a.check = true; a.has_key = true; a.brief = true; a.check_url.set("https://api.anthropic.com/v1"); a.check_model.set("claude-opus-5-6"); a.check_note = "Translation: “I committed the code and pushed it to GitHub.”, 812 ms. Corrections: “Tôi commit code rồi push lên GitHub.”, 1240 ms" }
+        if name == "review" { a.review = bloodvox.proof.sample() }
         if name == "update" { a.newest = "0.2.0" }
         a.downloading = .Some(4)
         a.received = 17_000_000
         if name == "server" { a.engine = .Server; a.server_url.set("http://127.0.0.1:8000/v1"); a.server_note = "Connected. It answered in 84 ms." }
         if tab == .Meeting {
             a.meeting.status = .Live
+            a.window_open = name == "meeting"
             a.meeting.name = "meeting-2026-12-31-020000Z"
             a.meeting.heard = 1_500_000
-            let _ = a.meeting.add(40_000, "Chào mọi người, hôm nay mình bàn về kế hoạch quý một.")
-            let _ = a.meeting.add(700_000, "Phần thiết kế sẽ xong trước ngày mười lăm.")
+            let _ = a.meeting.add(40_000, "Chào mọi người, hôm nay mình bàn về kế hoạch quý một.", .Some(0))
+            let _ = a.meeting.add(700_000, "Phần thiết kế sẽ xong trước ngày mười lăm.", .Some(1))
+            a.meeting.letters = [1, 2]
+            a.caption_who = 1
+            a.into = "en"
+            let _ = a.meeting.explain(0, "Hello everyone, today we are discussing the plan for the first quarter.")
+            let _ = a.meeting.explain(1, "The design will be finished before the fifteenth.")
+            a.caption = "Sau đó cả nhóm sẽ kiểm tra lại"
+            a.caption_meaning = "Then the whole team will check it again"
+            if args.len() > 1 && args[1].split("x").len() == 2 {
+                let size = args[1].split("x")
+                let frame = bloodvox.subtitles.Frame { x: 200.0, y: 200.0, w: std.num.parse_f32(size[0]) ?? 960.0, h: std.num.parse_f32(size[1]) ?? 176.0 }
+                a.panel = bloodvox.subtitles.Panel.new(.Bottom, .Some(frame), a.screen_w, a.screen_h)
+                a.panel.zone = if args.len() < 3 { .Away } else { match args[2] { "head" => .Head, "corner" => .Edge { x: -1, y: -1 }, "edge" => .Edge { x: 1, y: 0 }, _ => .Body } }
+            }
+            if name == "meeting" { a.subtitles = .Off; a.meeting.status = .Ended }
         }
         let r = ui.app.Runner.open<bloodvox.app.Win, bloodvox.app.Msg>()
         defer r.close()

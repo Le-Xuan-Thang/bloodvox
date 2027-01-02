@@ -1,6 +1,6 @@
 namespace bloodvox.app
 
-@derive(Copy, Eq, Show) pub enum Win { Main, Pill }
+@derive(Copy, Eq, Show) pub enum Win { Main, Pill, Review, Subtitles }
 
 @derive(Copy, Eq, Show) pub enum Phase { Loading, NeedsPermission, Ready, Listening, Writing }
 

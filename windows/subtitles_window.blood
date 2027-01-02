@@ -1,0 +1,172 @@
+namespace bloodvox.app
+
+struct Said { ix: u64, who: u64, text: str }
+
+pub fn App.said(a: App, translated: bool) -> Vec<Said> {
+    let n = a.meeting.lines.len()
+    let out: Vec<Said> = []
+    for i in n - std.num.min(n, 12)..n {
+        let l = a.meeting.lines[i]
+        let text = if !translated { l.text.clone() } else if !l.meaning.is_empty() { l.meaning.clone() } else if l.asked { "…" } else { l.text.clone() }
+        out.push(Said { ix: i, who: a.meeting.speaker(i), text })
+    }
+    let now = if translated { a.caption_meaning.clone() } else { a.caption.clone() }
+    let who = if a.meeting.is_shared() { a.caption_who } else { 0 }
+    if !now.is_empty() { out.push(Said { ix: n, who, text: move now }) } else if translated && !a.caption.is_empty() { out.push(Said { ix: n, who, text: "…" }) }
+    if out.is_empty() && !translated { out.push(Said { ix: n, who: 0, text: "Listening…" }) }
+    move out
+}
+
+const SAID_PT: f32 = 18.0
+const SAID_LINE: f32 = 25.0
+const SAID_GAP: f32 = 8.0
+const SAID_WHO: f32 = 26.0
+
+priv fn hue(who: u64) -> ui.Color {
+    let all: [u32; 6] = [0x6fb7ff, 0xffb15e, 0x7fe0a0, 0xe49bff, 0xff8d8d, 0xf0e070]
+    ui.Color.from_rgb(all[(who + 5) % 6], 1.0)
+}
+
+priv fn draw_said(key: str, name: str, said: Vec<Said>, ink: u32, x: f32, y: f32, w: f32, h: f32, shown: f32, head: f32, slides: bool, shared: bool, mut v: ui.View<Msg>) {
+    let inner = w - 44.0 - (if shared { SAID_WHO } else { 0.0 })
+    let font = ui.Font { size_pt: SAID_PT, line_height: SAID_LINE }
+    let is_below = y > bloodvox.subtitles.HEAD
+    let room = h - 14.0 - (if is_below { 24.0 } else { 0.0 })
+    let from = said.len()
+    let first = ""
+    while from > 0 {
+        let text = said[from - 1].text
+        let wide = v.measure_text(text, font)
+        let lines = std.f32.max(std.f32.ceil(wide / (inner * 0.9)), 1.0)
+        let fit = std.f32.floor(room / SAID_LINE)
+        if fit < 1.0 && from < said.len() { break }
+        from -= 1
+        first = if lines <= fit { text.clone() } else { ending(text, (length(text).to_f32() * std.f32.max(fit, 1.0) / lines).to_u64()) }
+        room -= std.f32.min(lines, fit) * SAID_LINE + SAID_GAP
+        if lines > fit { break }
+    }
+    v.col(key, ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y }, style: v.style(ui.Style { opacity: shown }) }) { mut v =>
+        v.col("half", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: SAID_GAP, justify: .End, pad: ui.Insets { left: 22.0, right: 22.0, bottom: 14.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            for i in from..said.len() {
+                let is_now = i + 1 == said.len()
+                let text = if i == from { first } else { said[i].text }
+                v.row_ix(said[i].ix, ui.Box { style: v.style(ui.Style { animate: slides, fade_enter: slides, enter_dy: if slides { SAID_LINE + SAID_GAP } else { 0.0 }, opacity: if is_now { 1.0 } else { 0.5 } }) }) { mut v =>
+                    if shared {
+                        v.col("who", ui.Box { w: .Fixed(SAID_WHO) }) { mut v => v.text("letter", bloodvox.speakers.letter(said[i].who), v.style(ui.Style { color: .Some(hue(said[i].who)), font: ui.Font { size_pt: SAID_PT, line_height: SAID_LINE } })) }
+                    }
+                    v.col("words", ui.Box { w: .Fixed(inner) }) { mut v => v.text("text", text, v.style(ui.Style { color: .Some(ui.Color.from_rgb(ink, 1.0)), font })) }
+                }
+            }
+        }
+    }
+    if !name.is_empty() {
+        v.col("$key-name", ui.Box { h: .Fill, align: if x > 0.0 { .End } else { .Start }, pad: ui.Insets { left: 22.0, right: 22.0, top: 8.0 + (if is_below { y } else { 0.0 }) }, style: v.style(ui.Style { opacity: head * shown }) }) { mut v =>
+            v.text("name", name, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x9aa3b2, 1.0)), font: ui.Font { size_pt: 12.0 } }))
+        }
+    }
+}
+
+priv fn at_side(side: i32, size: f32, own: f32) -> f32 { if side < 0 { 2.0 } else if side > 0 { size - own - 2.0 } else { (size - own) / 2.0 } }
+
+priv fn draw_edges(f: bloodvox.subtitles.Frame, zone: bloodvox.subtitles.Zone, mut v: ui.View<Msg>) {
+    let line = ui.Color.from_rgb(0xffffff, 1.0)
+    for x in [-1i32, 0, 1] {
+        for y in [-1i32, 0, 1] {
+            if x == 0 && y == 0 { continue }
+            let lit = v.spring("edge $x $y", if zone == (.Edge { x, y }) { 1.0 } else { 0.0 }, motion.SETTLE)
+            if lit < 0.01 { continue }
+            let (w, h): (f32, f32) = if x != 0 && y != 0 { (26.0, 26.0) } else if x == 0 { (56.0, 5.0) } else { (5.0, 56.0) }
+            v.col("edge $x $y", ui.Box { h: .Fill, pad: ui.Insets { left: at_side(x, f.w, w), top: at_side(y, f.h, h) }, style: v.style(ui.Style { opacity: lit }) }) { mut v =>
+                if x == 0 || y == 0 { v.rect("bar", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(line.with_alpha(0.7)), radius: 2.5 }) }); return }
+                let from: f32 = if x > 0 { if y > 0 { 0.0 } else { 4.712389 } } else if y > 0 { 1.570796 } else { 3.141593 }
+                v.canvas("bend", ui.Size { w, h }) { mut c, _ =>
+                    c.arc(ui.canvas.Pt { x: if x > 0 { w - 18.0 } else { 18.0 }, y: if y > 0 { h - 18.0 } else { 18.0 } }, 15.5, from, from + 1.570796, ui.canvas.StrokeStyle { width: 4.0, ink: line.with_alpha(0.7) })
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_subtitles(a: App, mut v: ui.View<Msg>) {
+    let p = a.panel
+    let f = p.frame()
+    let held = p.hold is .Some(_)
+    let slides = !(held && p.zone is .Edge { x: _, y: _ })
+    let line = ui.Color.from_rgb(0xffffff, 1.0)
+    let rim = v.spring("rim", if held { 0.34 } else if p.zone == .Away { 0.10 } else { 0.20 }, motion.SETTLE)
+    let head = v.spring("head", if p.zone == .Head { 1.0 } else if p.zone == .Away { 0.0 } else { 0.35 }, motion.SETTLE)
+    let turn = v.spring("turn", if p.wide { 1.0 } else { 0.0 }, motion.REFLOW)
+    let wide = turn > 0.5
+    let shown = std.f32.min(std.f32.abs(turn * 2.0 - 1.0), 1.0)
+    let two = v.spring("two", if a.is_translating() { 1.0 } else { 0.0 }, motion.REFLOW)
+    v.stack("subtitles", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0e1014, 0.88)), radius: 20.0, squircle: true, border: .Some(line.with_alpha(rim)), border_w: 1.0, clip_children: true }) }) { mut v =>
+        let top = bloodvox.subtitles.HEAD
+        let name = if a.is_translating() { bloodvox.models.target(a.into) ?? "" } else { "" }
+        let half_w = if wide { f.w * (1.0 - two / 2.0) } else { f.w }
+        let high = if wide { f.h - top } else { (f.h - top) * (1.0 - two / 2.0) }
+        draw_said("original", if name.is_empty() { "" } else { "Original" }, a.said(false), 0xc9d1de, 0.0, top, half_w, high, shown, head, slides, a.meeting.is_shared(), mut v)
+        if a.is_translating() {
+            let (x, y): (f32, f32) = if wide { (half_w, top) } else { (0.0, top + high) }
+            draw_said("meaning", name, a.said(true), 0xffffff, x, y, f.w - x, f.h - y, shown * two, head, slides, a.meeting.is_shared(), mut v)
+            let long = shown * two * (if wide { f.h - top - 28.0 } else { f.w - 44.0 })
+            let (left, above) = if wide { (half_w, top + 7.0 + (f.h - top - 28.0 - long) / 2.0) } else { ((f.w - long) / 2.0, top + high) }
+            v.col("between", ui.Box { h: .Fill, pad: ui.Insets { left, top: above } }) { mut v =>
+                v.rect("line", ui.Box { w: .Fixed(if wide { 1.0 } else { long }), h: .Fixed(if wide { long } else { 1.0 }), style: v.style(ui.Style { bg: .Some(line.with_alpha(0.16)) }) })
+            }
+        }
+        v.col("head", ui.Box { h: .Fixed(top), align: .Center, pad: ui.Insets { top: 9.0 }, style: v.style(ui.Style { opacity: head }) }) { mut v =>
+            v.rect("grip", ui.Box { w: .Fixed(44.0 + 12.0 * head), h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(line.with_alpha(if held { 0.9 } else { 0.6 })), radius: 2.5 }) })
+        }
+        draw_edges(f, p.zone, mut v)
+    }
+    v.on_input { move ev =>
+        let zone = bloodvox.subtitles.zone_at(ev.x - ev.rect.x, ev.y - ev.rect.y, f.w, f.h)
+        match ev.kind {
+            .Down { button, clicks: _ } => if button == .Left { .Send(Msg.Touch(.Press(zone))) } else { .Take }
+            .Move => if zone == .Body && p.zone == .Body { .Pass } else { .Send(Msg.Touch(.Over(zone))) }
+            .Up { button: _ } => .Send(Msg.Touch(.Release))
+            .Cancel => .Send(Msg.Touch(.Release))
+            .Leave => .Send(Msg.Touch(.Over(.Away)))
+            _ => .Pass
+        }
+    }
+}
+
+test "the subtitles feel the pointer on their head, body and edges" {
+    let a = App { phase: .Ready, into: "en" }
+    a.meeting.status = .Live
+    let _ = a.meeting.add(0, "Xin chào")
+    let f = a.panel.frame()
+    let w = ui.Scene.open<Msg>(CAPACITY, f.w, f.h)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => draw(.Subtitles, s, mut v) })
+    let points: [(f32, f32, bloodvox.subtitles.Zone); 6] = [(300.0, 12.0, .Head), (300.0, 120.0, .Body), (f.w - 5.0, f.h - 5.0, .Edge { x: 1, y: 1 }), (5.0, 5.0, .Edge { x: -1, y: -1 }), (2.0, 100.0, .Edge { x: -1, y: 0 }), (-1.0, -1.0, .Away)]
+    for (x, y, want) in points {
+        w.input_with(mut a, .Move { x, y }, { s, mut v => draw(.Subtitles, s, mut v) }, { mut s, move m, move cmds =>
+            if m is .Touch { what: .Over { zone } } { s.panel.zone = zone }
+            cmds
+        })
+        assert a.panel.zone == want
+    }
+    w.input_with(mut a, .Down { x: 300.0, y: 10.0 }, { s, mut v => draw(.Subtitles, s, mut v) }, { mut s, move m, move cmds =>
+        if m is .Touch { what: .Press { zone } } { s.panel.grab(zone, bloodvox.subtitles.Spot { x: 0.0, y: 0.0 }) }
+        cmds
+    })
+    assert a.panel.is_busy()
+}
+
+test "both halves of the subtitles have every line" {
+    let a = App { into: "en", language: "auto" }
+    a.meeting.letters = [1, 2]
+    for (i, text) in [(0u64, "Can you hear me now?"), (1, "Xin chào"), (2, "Chờ một chút"), (3, "Không dịch được")] { let _ = a.meeting.add(i, text, .Some(i % 2)) }
+    let _ = a.meeting.explain(0, "Can you hear me now?")
+    let _ = a.meeting.explain(1, "Hello")
+    a.meeting.lines[2].asked = true
+    a.caption = "và"
+    a.caption_who = 2
+    let (top, below) = (a.said(false), a.said(true))
+    let want = ["Can you hear me now?", "Hello", "…", "Không dịch được", "…"]
+    assert top.len() == 5 && below.len() == 5
+    for i in 0..5u64 { assert below[i].text == want[i] && below[i].ix == top[i].ix && below[i].who == top[i].who }
+    assert below[0].who == 1 && below[1].who == 2 && below[4].who == 2
+}
