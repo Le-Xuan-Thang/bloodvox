@@ -51,9 +51,35 @@ pub struct App {
     updates: bool = true
     newest: str = ""
     update_note: str = ""
+    corrections: Vec<bloodvox.corrections.Rule> = []
+    wrong: ui.TextField = ui.TextField {}
+    right: ui.TextField = ui.TextField {}
+    fix_note: str = ""
+    check: bool = false
+    check_url: ui.TextField = ui.TextField {}
+    check_model: ui.TextField = ui.TextField {}
+    brief: bool = false
+    check_key: ui.TextField = ui.TextField {}
+    has_key: bool = false
+    check_note: str = ""
+    checking: bool = false
+    review: bloodvox.proof.Review = bloodvox.proof.Review {}
+    review_note: str = ""
+    review_until: Option<u64> = .None
     meeting: bloodvox.meeting.Meeting = bloodvox.meeting.Meeting {}
+    source: bloodvox.ears.Source = .Both
+    subtitles: bloodvox.settings.Subtitles = .Bottom
+    panel: bloodvox.subtitles.Panel = bloodvox.subtitles.Panel {}
+    into: str = ""
+    targets_open: bool = false
+    caption: str = ""
+    caption_meaning: str = ""
+    caption_who: u64 = 0
+    ahead: bool = true
+    mac_silent: bool = false
     window_open: bool = true
     screen_w: f32 = 1500.0
+    screen_h: f32 = 950.0
     wake_fd: i32 = -1
 }
 
@@ -72,3 +98,5 @@ pub fn address(link: Link) -> str {
 }
 
 pub fn App.languages(a: App) -> Vec<bloodvox.models.Language> { bloodvox.models.languages(a.installed) }
+
+pub fn App.is_translating(a: App) -> bool { !a.into.is_empty() && a.into != a.language }

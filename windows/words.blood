@@ -18,7 +18,7 @@ pub fn App.headline(a: App) -> str {
         .NeedsPermission => "Allow Accessibility"
         .Ready => if a.meeting.is_open() { "Meeting in progress" } else { "Ready" }
         .Listening => "Listening"
-        .Writing => "Writing…"
+        .Writing => if a.checking { "Checking words…" } else { "Writing…" }
     }
 }
 
@@ -27,6 +27,7 @@ pub fn App.hint(a: App) -> str {
     match a.phase {
         .NeedsPermission => return "Bloodvox needs it to see the shortcuts and type for you."
         .Listening => return if a.active == .Hold { "Release to type, Esc to cancel" } else { "Press again to type, Esc to cancel" }
+        .Writing if a.checking => return "Esc types them as heard"
         _ => {}
     }
     if a.meeting.is_open() { return "Dictation is back when the meeting ends." }
