@@ -10,7 +10,7 @@ pub fn main() -> u8 {
         a.installed = Vec.filled<bool>(bloodvox.models.PACKS.len(), false)
         for i in 0..3u64 { a.installed[i] = true }
         if tab == .Corrections { for (wrong, right) in [("pun ri quét", "pull request"), ("đíp loi", "deploy"), ("com mít, comicker", "commit")] { let _ = bloodvox.corrections.add(mut a.corrections, wrong, right) } }
-        if name == "check" || name == "language-model" { a.check = true; a.has_key = true; a.brief = true; a.check_url.set("https://api.anthropic.com/v1"); a.check_model.set("claude-opus-5-6"); a.check_note = "Translation: “I committed the code and pushed it to GitHub.”, 812 ms. Corrections: “Tôi commit code rồi push lên GitHub.”, 1240 ms" }
+        if name == "check" || name == "language-model" || name == "meeting" { a.check = true; a.has_key = true; a.brief = true; a.check_url.set("https://api.anthropic.com/v1"); a.check_model.set("claude-opus-5-6"); a.check_note = "Translation: “I committed the code and pushed it to GitHub.”, 812 ms. Corrections: “Tôi commit code rồi push lên GitHub.”, 1240 ms" }
         if name == "review" { a.review = bloodvox.proof.sample() }
         if name == "update" { a.newest = "0.2.0" }
         a.downloading = .Some(4)
@@ -36,7 +36,7 @@ pub fn main() -> u8 {
                 a.panel = bloodvox.subtitles.Panel.new(.Bottom, .Some(frame), a.screen_w, a.screen_h)
                 a.panel.zone = if args.len() < 3 { .Away } else { match args[2] { "head" => .Head, "corner" => .Edge { x: -1, y: -1 }, "edge" => .Edge { x: 1, y: 0 }, _ => .Body } }
             }
-            if name == "meeting" { a.subtitles = .Off; a.meeting.status = .Ended }
+            if name == "meeting" { a.meeting.status = .Ended }
         }
         let r = ui.app.Runner.open<bloodvox.app.Win, bloodvox.app.Msg>()
         defer r.close()

@@ -54,7 +54,7 @@ priv fn draw_hearing(a: App, pen: Pen, mut v: ui.View<Msg>) {
         draw_row(0, "Listen to", what, pen, mut v) { mut v =>
             ui.kit.segments(mut v, "pick", ["Microphone", "This Mac", "Both"], match a.source { .Mic => 0, .Mac => 1, .Both => 2 }, 260.0, pen.theme) { i => Msg.SetSource(bloodvox.ears.SOURCES[std.num.min(i, 2)]) }
         }
-        draw_row(1, "Subtitles", "Over every app, also in full screen. Drag the top of the frame to move it, and its corner to resize it.", pen, mut v) { mut v =>
+        draw_row(1, "Subtitles", "Over every app, also in full screen. Drag the top of the frame to move it, and any edge or corner to resize it.", pen, mut v) { mut v =>
             ui.kit.segments(mut v, "pick", ["Off", "Bottom", "Top"], match a.subtitles { .Off => 0, .Bottom => 1, .Top => 2 }, 200.0, pen.theme) { i => Msg.SetSubtitles(bloodvox.settings.SUBTITLES[std.num.min(i, 2)]) }
         }
         draw_row(2, "Translate into", if a.into.is_empty() { "Uses your language model." } else { "The text of the meeting goes to your language model. The sound does not." }, pen, mut v) { mut v =>
