@@ -1,42 +1,5 @@
 namespace bloodvox
 
-const TAIL_NS: u64 = 120_000_000
-
-@derive(Copy) enum Use { Dictation, Passage { at: u64 }, Test }
-
-struct Job {
-    pcm: Vec<f32>, language: str, among: str, server: Option<bloodvox.server.Server>, purpose: Use
-    rest: Option<u64> = .None
-}
-enum Done { Loaded, NoModel { what: str }, Text { text: str, ms: u64, purpose: Use }, Failed { what: str, purpose: Use }, Live { id: u64, text: str }, Fetched { pack: u64, problem: str }, Looked { answer: bloodvox.update.Answer } }
-
-enum Work { Once { job: Job }, LiveOpen { id: u64, language: str, among: str }, LiveSound { pcm: Vec<f32> }, LiveClose }
-
-struct LiveText {
-    id: u64 = 0
-    on: bool = false
-    at_cursor: bool = false
-    typed: str = ""
-    sent: u64 = 0
-}
-
-enum Fetch { Get { pack: u64 }, Cancel }
-
-struct State {
-    app: bloodvox.app.App
-    keys: bloodvox.keyboard.Keyboard
-    mic: bloodvox.mic.Mic
-    bell: bloodvox.wake.Bell
-    cutter: bloodvox.meeting.Segmenter = bloodvox.meeting.Segmenter.new()
-    live: LiveText = LiveText {}
-    stop_at: Option<u64> = .None
-    loaded: bool = false
-    built_in: str
-    mine: str
-    has_icon: bool = false
-    was_active: bool = true
-}
-
 priv fn work(dir: str, mine: str, jobs: std.sync.Channel<Work>, done: std.sync.Channel<Done>, bell: bloodvox.wake.Bell) needs { bloodvox.asr.Tiny, bloodvox.wake.Socket, std.sys.Fs, std.sys.Process } {
     defer bell.ring()
     let engine = bloodvox.asr.Engine.open(dir, mine, 6) catch {
@@ -113,89 +76,12 @@ priv fn models_dir() -> str needs { std.sys.Env, bloodvox.mac.Sys } {
     "models"
 }
 
-pub fn State.job(s: State, move pcm: Vec<f32>, purpose: Use) -> Job {
-    let server = if s.app.engine == .Server { Option<bloodvox.server.Server>.Some(.{ url: s.app.server_url.value.clone(), model: s.app.server_model.value.clone() }) } else { Option<bloodvox.server.Server>.None }
-    Job { pcm: move pcm, language: s.app.language.clone(), among: bloodvox.models.candidates(s.app.installed), server: move server, purpose }
-}
-
-priv fn save(a: bloodvox.app.App) needs { std.sys.Env, std.sys.Fs } {
-    bloodvox.settings.save(bloodvox.settings.Settings { language: a.language.clone(), hotkeys: a.hotkeys, insert: a.insert, look: a.look, live: a.live, updates: a.updates, copy: a.copy, engine: a.engine, server_url: a.server_url.value.clone(), server_model: a.server_model.value.clone() }) catch { _ => return }
-}
-
-priv fn tick(mut s: State, jobs: std.sync.Channel<Work>, done: std.sync.Channel<Done>) -> bool needs { bloodvox.mac.Sys, bloodvox.wake.Socket, std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    let told = s.bell.hush()
-    if !s.has_icon { s.has_icon = true; bloodvox.tray.show(s.bell) }
-    for what in told {
-        match what {
-            bloodvox.tray.DICTATE => if s.app.phase == .Ready || s.app.phase == .Listening { s.keys.flip() }
-            bloodvox.tray.MEETING => flip_meeting(mut s, jobs)
-            bloodvox.tray.OPEN => open_window(mut s, true)
-            bloodvox.tray.QUIT => return true
-            _ => {}
-        }
-    }
-    if !s.app.window_open {
-        let active = bloodvox.mac.is_active()
-        if active && !s.was_active { open_window(mut s, true) }
-        s.was_active = active
-    }
-    if s.app.phase == .NeedsPermission && s.keys.listen() { s.app.phase = .Ready; s.app.problem = "" }
-    let now = std.perf.now_ns()
-    for action in s.keys.take() {
-        match action {
-            .Start { by } => { s.app.active = by; begin(mut s, jobs) }
-            .Recorded => { s.app.recording = .None; s.app.refused = ""; s.app.hotkeys = s.keys.hotkeys(); save(s.app) }
-            .Taken { by } => s.app.refused = "Those keys already belong to “${bloodvox.app.feature_name(by)}”. Press others, or Esc."
-            .Meeting => flip_meeting(mut s, jobs)
-            .Stop => s.stop_at = .Some(now + TAIL_NS)
-            .Cancel => {
-                let _ = s.mic.finish()
-                s.stop_at = .None
-                if s.live.on { s.live.on = false; let _ = jobs.try_send(.LiveClose); let _ = follow(mut s, "") }
-                s.app.heard = ""
-                if s.app.phase == .Listening { s.app.phase = .Ready }
-            }
-        }
-    }
-    if s.app.phase == .Listening {
-        s.app.level = s.mic.level()
-        s.app.seconds = s.mic.seconds()
-        if s.live.on && (s.app.seconds * 16000.0).to_u64() >= s.live.sent + LIVE_STEP {
-            let pcm = s.mic.since(s.live.sent)
-            s.live.sent += pcm.len()
-            let _ = jobs.try_send(.LiveSound(move pcm))
-        }
-    }
-    if s.stop_at is .Some(at) && now >= at {
-        s.stop_at = .None
-        if s.app.phase == .Listening {
-            s.app.phase = .Writing
-            let job = s.job(s.mic.finish(), .Dictation)
-            if !s.live.typed.is_empty() && s.live.sent <= job.pcm.len() { job.rest = .Some(s.live.sent) }
-            let sent = jobs.try_send(.Once(move job)) is .Ok(_)
-            if s.live.on { let _ = jobs.try_send(.LiveClose) }
-            if !sent { settle(mut s, "The speech model is not running.") }
-        }
-    }
-    if s.app.meeting.status == .Live { hear(mut s, s.mic.drain(), jobs) }
-    if s.app.downloading is .Some(ix) { s.app.received = size_of(bloodvox.models.part(s.mine, ix)) }
-    collect(mut s, done)
-    false
-}
-
-const LIVE_STEP: u64 = 1_600
-
 priv fn follow(mut s: State, text: str) -> bool needs { bloodvox.mac.Sys } {
     if s.keys.touched() { return false }
     if s.live.typed == text { return true }
     if !bloodvox.paste.revise(s.live.typed, text) { return false }
     s.live.typed = text.clone()
     true
-}
-
-priv fn size_of(path: str) -> u64 needs { std.sys.Fs } {
-    let st = std.sys.Fs.stat(path) catch { _ => return 0 }
-    st.len
 }
 
 priv fn collect(mut s: State, done: std.sync.Channel<Done>) needs { bloodvox.mac.Sys, std.sys.Env, std.sys.Fs } {
@@ -267,22 +153,6 @@ priv fn begin(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.S
 }
 
 const NO_MICROPHONE: str = "No microphone. Check Privacy & Security, Microphone."
-
-priv fn settle(mut s: State, problem: str) {
-    s.keys.complete()
-    s.live.on = false
-    s.live.typed = ""
-    s.app.heard = ""
-    s.app.problem = problem.clone()
-    s.app.phase = if s.loaded { .Ready } else { .Loading }
-}
-
-priv fn open_window(mut s: State, shown: bool) needs { bloodvox.mac.Sys } {
-    s.app.window_open = shown
-    s.was_active = true
-    bloodvox.mac.in_dock(shown)
-}
-
 priv fn meetings_dir() -> str needs { std.sys.Env } { "${bloodvox.settings.folder() ?? "."}/meetings" }
 
 priv fn flip_meeting(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys, std.sys.Env, std.sys.Fs, std.sys.Clock } {

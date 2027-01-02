@@ -1,0 +1,48 @@
+namespace bloodvox
+
+struct LiveText {
+    id: u64 = 0
+    on: bool = false
+    at_cursor: bool = false
+    typed: str = ""
+    sent: u64 = 0
+}
+
+struct State {
+    app: bloodvox.app.App
+    keys: bloodvox.keyboard.Keyboard
+    mic: bloodvox.mic.Mic
+    bell: bloodvox.wake.Bell
+    cutter: bloodvox.meeting.Segmenter = bloodvox.meeting.Segmenter.new()
+    live: LiveText = LiveText {}
+    stop_at: Option<u64> = .None
+    loaded: bool = false
+    built_in: str
+    mine: str
+    has_icon: bool = false
+    was_active: bool = true
+}
+
+pub fn State.job(s: State, move pcm: Vec<f32>, purpose: Use) -> Job {
+    let server = if s.app.engine == .Server { Option<bloodvox.server.Server>.Some(.{ url: s.app.server_url.value.clone(), model: s.app.server_model.value.clone() }) } else { Option<bloodvox.server.Server>.None }
+    Job { pcm: move pcm, language: s.app.language.clone(), among: bloodvox.models.candidates(s.app.installed), server: move server, purpose }
+}
+
+priv fn save(a: bloodvox.app.App) needs { std.sys.Env, std.sys.Fs } {
+    bloodvox.settings.save(bloodvox.settings.Settings { language: a.language.clone(), hotkeys: a.hotkeys, insert: a.insert, look: a.look, live: a.live, updates: a.updates, copy: a.copy, engine: a.engine, server_url: a.server_url.value.clone(), server_model: a.server_model.value.clone() }) catch { _ => return }
+}
+
+priv fn settle(mut s: State, problem: str) {
+    s.keys.complete()
+    s.live.on = false
+    s.live.typed = ""
+    s.app.heard = ""
+    s.app.problem = problem.clone()
+    s.app.phase = if s.loaded { .Ready } else { .Loading }
+}
+
+priv fn open_window(mut s: State, shown: bool) needs { bloodvox.mac.Sys } {
+    s.app.window_open = shown
+    s.was_active = true
+    bloodvox.mac.in_dock(shown)
+}

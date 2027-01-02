@@ -1,0 +1,12 @@
+namespace bloodvox
+
+@derive(Copy) enum Use { Dictation, Passage { at: u64 }, Test }
+
+struct Job {
+    pcm: Vec<f32>, language: str, among: str, server: Option<bloodvox.server.Server>, purpose: Use
+    rest: Option<u64> = .None
+}
+
+enum Done { Loaded, NoModel { what: str }, Text { text: str, ms: u64, purpose: Use }, Failed { what: str, purpose: Use }, Live { id: u64, text: str }, Fetched { pack: u64, problem: str }, Looked { answer: bloodvox.update.Answer } }
+enum Work { Once { job: Job }, LiveOpen { id: u64, language: str, among: str }, LiveSound { pcm: Vec<f32> }, LiveClose }
+enum Fetch { Get { pack: u64 }, Cancel }

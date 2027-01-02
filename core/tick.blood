@@ -1,0 +1,71 @@
+namespace bloodvox
+
+const TAIL_NS: u64 = 120_000_000
+
+priv fn tick(mut s: State, jobs: std.sync.Channel<Work>, done: std.sync.Channel<Done>) -> bool needs { bloodvox.mac.Sys, bloodvox.wake.Socket, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let told = s.bell.hush()
+    if !s.has_icon { s.has_icon = true; bloodvox.tray.show(s.bell) }
+    for what in told {
+        match what {
+            bloodvox.tray.DICTATE => if s.app.phase == .Ready || s.app.phase == .Listening { s.keys.flip() }
+            bloodvox.tray.MEETING => flip_meeting(mut s, jobs)
+            bloodvox.tray.OPEN => open_window(mut s, true)
+            bloodvox.tray.QUIT => return true
+            _ => {}
+        }
+    }
+    if !s.app.window_open {
+        let active = bloodvox.mac.is_active()
+        if active && !s.was_active { open_window(mut s, true) }
+        s.was_active = active
+    }
+    if s.app.phase == .NeedsPermission && s.keys.listen() { s.app.phase = .Ready; s.app.problem = "" }
+    let now = std.perf.now_ns()
+    for action in s.keys.take() {
+        match action {
+            .Start { by } => { s.app.active = by; begin(mut s, jobs) }
+            .Recorded => { s.app.recording = .None; s.app.refused = ""; s.app.hotkeys = s.keys.hotkeys(); save(s.app) }
+            .Taken { by } => s.app.refused = "Those keys already belong to “${bloodvox.app.feature_name(by)}”. Press others, or Esc."
+            .Meeting => flip_meeting(mut s, jobs)
+            .Stop => s.stop_at = .Some(now + TAIL_NS)
+            .Cancel => {
+                let _ = s.mic.finish()
+                s.stop_at = .None
+                if s.live.on { s.live.on = false; let _ = jobs.try_send(.LiveClose); let _ = follow(mut s, "") }
+                s.app.heard = ""
+                if s.app.phase == .Listening { s.app.phase = .Ready }
+            }
+        }
+    }
+    if s.app.phase == .Listening {
+        s.app.level = s.mic.level()
+        s.app.seconds = s.mic.seconds()
+        if s.live.on && (s.app.seconds * 16000.0).to_u64() >= s.live.sent + LIVE_STEP {
+            let pcm = s.mic.since(s.live.sent)
+            s.live.sent += pcm.len()
+            let _ = jobs.try_send(.LiveSound(move pcm))
+        }
+    }
+    if s.stop_at is .Some(at) && now >= at {
+        s.stop_at = .None
+        if s.app.phase == .Listening {
+            s.app.phase = .Writing
+            let job = s.job(s.mic.finish(), .Dictation)
+            if !s.live.typed.is_empty() && s.live.sent <= job.pcm.len() { job.rest = .Some(s.live.sent) }
+            let sent = jobs.try_send(.Once(move job)) is .Ok(_)
+            if s.live.on { let _ = jobs.try_send(.LiveClose) }
+            if !sent { settle(mut s, "The speech model is not running.") }
+        }
+    }
+    if s.app.meeting.status == .Live { hear(mut s, s.mic.drain(), jobs) }
+    if s.app.downloading is .Some(ix) { s.app.received = size_of(bloodvox.models.part(s.mine, ix)) }
+    collect(mut s, done)
+    false
+}
+
+const LIVE_STEP: u64 = 1_600
+
+priv fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return 0 }
+    st.len
+}
