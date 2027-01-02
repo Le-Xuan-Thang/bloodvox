@@ -1,0 +1,29 @@
+namespace bloodvox.app
+
+priv fn draw_dictate(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    draw_heading(a.headline(), a.hint(), pen, mut v)
+    draw_ask(a, pen, mut v)
+    let names: Vec<str> = ["Detect automatically"]
+    let at: u64 = 0
+    for l in a.languages() { names.push(l.name.clone()); if l.code == a.language { at = names.len() - 1 } }
+    v.col("language", ui.Box { style: pen.group }) { mut v =>
+        draw_row(0, "Spoken language", if a.engine == .Server { "Sent to your server as a hint." } else { "Choosing one is more reliable. Add more on the Models page." }, pen, mut v) { mut v =>
+            v.col("pick", ui.Box { w: .Fixed(190.0) }) { mut v =>
+                ui.kit.select(mut v, "list", "Language", names, .Some(at), a.languages_open, pen.theme, .OpenLanguages) { i => Msg.SetLanguage(i) }
+            }
+        }
+    }
+    v.col("live", ui.Box { style: pen.group }) { mut v =>
+        draw_row(0, "Live text", "Words appear at the cursor while you speak and correct themselves. Typing or clicking stops it.", pen, mut v) { mut v =>
+            ui.kit.segments(mut v, "pick", ["Off", "On"], if a.live { 1 } else { 0 }, 130.0, pen.theme) { i => Msg.SetLive(i == 1) }
+        }
+    }
+    if a.last.is_empty() { return }
+    v.col("last", ui.Box { gap: 8.0, style: pen.group, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
+        v.row("top", ui.Box { align: .Center }) { mut v =>
+            v.col("grow", ui.Box {}) { mut v => v.text("label", "Last dictation, ${a.last_ms} ms", pen.muted) }
+            ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .CopyLast)
+        }
+        v.text("text", a.last, pen.body)
+    }
+}

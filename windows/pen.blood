@@ -1,0 +1,39 @@
+namespace bloodvox.app
+
+pub fn App.scheme(a: App) -> ui.tokens.Theme { if a.look == .Light { .Light } else { .Dark } }
+
+pub fn App.colors(a: App) -> ui.Theme { if a.look == .Light { ui.Theme.light() } else { ui.Theme.dark() } }
+
+@derive(Copy) struct Pen { title: ui.StyleId, body: ui.StyleId, muted: ui.StyleId, keys: ui.StyleId, group: ui.StyleId, chip: ui.StyleId, theme: ui.tokens.Theme }
+
+priv fn draw_heading(title: str, words: str, pen: Pen, mut v: ui.View<Msg>) {
+    v.col("heading", ui.Box { gap: 4.0 }) { mut v =>
+        v.text("title", title, pen.title)
+        v.text("words", words, pen.muted)
+    }
+}
+
+priv fn draw_row(ix: u64, name: str, help: str, pen: Pen, mut v: ui.View<Msg>, control: |mut ui.View<Msg>| -> ()) {
+    v.col_ix(ix, ui.Box {}) { mut v =>
+        if ix > 0 { ui.kit.divider_h(mut v, "line", pen.theme) }
+        v.row("row", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(0.0, 11.0) }) { mut v =>
+            v.col("about", ui.Box { gap: 3.0 }) { mut v =>
+                v.text("name", name, pen.body)
+                if !help.is_empty() { v.text("help", help, pen.muted) }
+            }
+            control(mut v)
+        }
+    }
+}
+
+priv fn draw_ask(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    if a.phase == .NeedsPermission {
+        ui.kit.button(mut v, "ask", "Ask macOS for permission", ui.kit.ButtonStyle { kind: .Primary }, pen.theme, .Ask)
+    }
+}
+
+priv fn draw_answer(ix: u64, name: str, help: str, button: str, link: Link, pen: Pen, mut v: ui.View<Msg>) {
+    draw_row(ix, name, help, pen, mut v) { mut v =>
+        if !button.is_empty() { ui.kit.button(mut v, "open", button, ui.kit.ButtonStyle { size: .Sm }, pen.theme, .Open(link)) }
+    }
+}

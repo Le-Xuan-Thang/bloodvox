@@ -1,0 +1,38 @@
+namespace bloodvox.app
+
+pub fn draw(w: Win, a: App, mut v: ui.View<Msg>) {
+    match w { .Main => draw_main(a, mut v), .Pill => draw_pill(a, mut v) }
+}
+
+pub fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window_with(.Main, "Bloodvox", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(WIDTH, HEIGHT), min: .Some(ui.Size.new(WIDTH, 460.0)), close: .Ask, visible: a.window_open }, theme: a.scheme(), capacity: 1024 })
+    sh.on_close(.Closed)
+    if a.phase == .Listening || a.phase == .Writing {
+        sh.window_with(.Pill, "Bloodvox dictation", ui.app.WindowSpec { kind: .OverlayHud { size: ui.Size.new(a.pill_w(), 56.0), origin: .Some(ui.app.Point.new((a.screen_w - a.pill_w()) / 2.0, 96.0)), ignores_mouse: true } })
+    }
+    sh.on_quit(.Quit)
+    if a.wake_fd >= 0 { sh.fd(a.wake_fd, .Tick) }
+    if a.phase == .Listening { sh.every("meter", std.time.millis(40), .Tick) }
+    if a.meeting.status == .Live { sh.every("meeting", std.time.millis(250), .Tick) }
+    if a.downloading is .Some(_) { sh.every("download", std.time.millis(500), .Tick) }
+    if a.updates { sh.every("updates", std.time.millis(86_400_000), .LookForUpdate) }
+    if a.phase == .NeedsPermission || !a.window_open { sh.every("look", std.time.millis(1000), .Tick) }
+}
+
+test "every page draws in every state" {
+    for tab in TABS {
+        for phase in [Phase.Loading, Phase.NeedsPermission, Phase.Ready, Phase.Listening, Phase.Writing] {
+            for status in [bloodvox.meeting.Status.Idle, .Live, .Paused, .Ending, .Ended] {
+                let a = App { tab, phase, last: "Xin chào", last_ms: 120, level: 0.5, recording: .Some(.Toggle), downloading: .Some(3), languages_open: true, engine: if status == .Live { .Server } else { .TinyAsr } }
+                a.installed = Vec.filled<bool>(bloodvox.models.PACKS.len(), true)
+                a.meeting.status = status
+                for i in 0..50u64 { let _ = a.meeting.add(i * 16_000, "Xin chào") }
+                for win in [Win.Main, Win.Pill] {
+                    let w = ui.Scene.open<Msg>(1024, WIDTH, HEIGHT)
+                    let sh = ui.FakeShell {}
+                    let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => draw(win, s, mut v) })
+                }
+            }
+        }
+    }
+}

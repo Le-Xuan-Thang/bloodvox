@@ -71,118 +71,7 @@ pub fn address(link: Link) -> str {
     }
 }
 
-pub fn App.scheme(a: App) -> ui.tokens.Theme { if a.look == .Light { .Light } else { .Dark } }
-
-pub fn App.colors(a: App) -> ui.Theme { if a.look == .Light { ui.Theme.light() } else { ui.Theme.dark() } }
-
-@derive(Copy) struct Pen { title: ui.StyleId, body: ui.StyleId, muted: ui.StyleId, keys: ui.StyleId, group: ui.StyleId, chip: ui.StyleId, theme: ui.tokens.Theme }
-
-pub fn draw(w: Win, a: App, mut v: ui.View<Msg>) {
-    match w { .Main => draw_main(a, mut v), .Pill => draw_pill(a, mut v) }
-}
-
-priv fn draw_heading(title: str, words: str, pen: Pen, mut v: ui.View<Msg>) {
-    v.col("heading", ui.Box { gap: 4.0 }) { mut v =>
-        v.text("title", title, pen.title)
-        v.text("words", words, pen.muted)
-    }
-}
-
-priv fn draw_row(ix: u64, name: str, help: str, pen: Pen, mut v: ui.View<Msg>, control: |mut ui.View<Msg>| -> ()) {
-    v.col_ix(ix, ui.Box {}) { mut v =>
-        if ix > 0 { ui.kit.divider_h(mut v, "line", pen.theme) }
-        v.row("row", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(0.0, 11.0) }) { mut v =>
-            v.col("about", ui.Box { gap: 3.0 }) { mut v =>
-                v.text("name", name, pen.body)
-                if !help.is_empty() { v.text("help", help, pen.muted) }
-            }
-            control(mut v)
-        }
-    }
-}
-
-priv fn draw_ask(a: App, pen: Pen, mut v: ui.View<Msg>) {
-    if a.phase == .NeedsPermission {
-        ui.kit.button(mut v, "ask", "Ask macOS for permission", ui.kit.ButtonStyle { kind: .Primary }, pen.theme, .Ask)
-    }
-}
-
 pub fn App.languages(a: App) -> Vec<bloodvox.models.Language> { bloodvox.models.languages(a.installed) }
-
-priv fn draw_dictate(a: App, pen: Pen, mut v: ui.View<Msg>) {
-    draw_heading(a.headline(), a.hint(), pen, mut v)
-    draw_ask(a, pen, mut v)
-    let names: Vec<str> = ["Detect automatically"]
-    let at: u64 = 0
-    for l in a.languages() { names.push(l.name.clone()); if l.code == a.language { at = names.len() - 1 } }
-    v.col("language", ui.Box { style: pen.group }) { mut v =>
-        draw_row(0, "Spoken language", if a.engine == .Server { "Sent to your server as a hint." } else { "Choosing one is more reliable. Add more on the Models page." }, pen, mut v) { mut v =>
-            v.col("pick", ui.Box { w: .Fixed(190.0) }) { mut v =>
-                ui.kit.select(mut v, "list", "Language", names, .Some(at), a.languages_open, pen.theme, .OpenLanguages) { i => Msg.SetLanguage(i) }
-            }
-        }
-    }
-    v.col("live", ui.Box { style: pen.group }) { mut v =>
-        draw_row(0, "Live text", "Words appear at the cursor while you speak and correct themselves. Typing or clicking stops it.", pen, mut v) { mut v =>
-            ui.kit.segments(mut v, "pick", ["Off", "On"], if a.live { 1 } else { 0 }, 130.0, pen.theme) { i => Msg.SetLive(i == 1) }
-        }
-    }
-    if a.last.is_empty() { return }
-    v.col("last", ui.Box { gap: 8.0, style: pen.group, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
-        v.row("top", ui.Box { align: .Center }) { mut v =>
-            v.col("grow", ui.Box {}) { mut v => v.text("label", "Last dictation, ${a.last_ms} ms", pen.muted) }
-            ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .CopyLast)
-        }
-        v.text("text", a.last, pen.body)
-    }
-}
-
-priv fn draw_models(a: App, pen: Pen, mut v: ui.View<Msg>) {
-    draw_heading("Models", "What turns your speech into text.", pen, mut v)
-    v.col("engine", ui.Box { style: pen.group }) { mut v =>
-        draw_row(0, "Recognize speech with", if a.engine == .Server { "Every recording goes to the address below." } else { "TinyASR runs on this Mac and works offline." }, pen, mut v) { mut v =>
-            ui.kit.segments(mut v, "pick", ["This Mac", "My server"], if a.engine == .Server { 1 } else { 0 }, 200.0, pen.theme) { i => Msg.SetEngine(i == 1) }
-        }
-    }
-    if a.engine == .Server { draw_server(a, pen, mut v) } else { draw_packs(a, pen, mut v) }
-}
-
-priv fn draw_server(a: App, pen: Pen, mut v: ui.View<Msg>) {
-    v.col("server", ui.Box { gap: 10.0, style: pen.group, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
-        v.text("url-label", "Address", pen.muted)
-        ui.kit.field(mut v, "url", "http://127.0.0.1:8000/v1", a.server_url, pen.theme) { move c => Msg.EditUrl { change: move c } }
-        v.text("model-label", "Model name, if your server needs one", pen.muted)
-        ui.kit.field(mut v, "model", "whisper-1", a.server_model, pen.theme) { move c => Msg.EditModel { change: move c } }
-        v.row("try", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-            ui.kit.button(mut v, "test", "Test connection", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .TestServer)
-            v.col("grow", ui.Box {}) { mut v => v.text("note", a.server_note, pen.muted) }
-        }
-    }
-    v.text("which", "Works with any server that has OpenAI's /v1/audio/transcriptions, such as whisper.cpp, faster-whisper, vLLM or LocalAI. Run any model you like there.", pen.muted)
-}
-
-priv fn draw_packs(a: App, pen: Pen, mut v: ui.View<Msg>) {
-    let note = if !a.download_note.is_empty() { a.download_note.clone() } else { "Language packs. Each is downloaded once and then works offline." }
-    v.text("packs-note", note, pen.muted)
-    v.col("packs", ui.Box { style: pen.group }) { mut v =>
-        for i in 0..bloodvox.models.PACKS.len() {
-            let p = bloodvox.models.PACKS[i]
-            let have = i < a.installed.len() && a.installed[i]
-            let coming = a.downloading == .Some(i)
-            let help = if i < bloodvox.models.BUILT_IN { "Included" } else if coming { "${a.received / 1_000_000} of ${p.mb} MB" } else if have { "Installed" } else { "${p.mb} MB" }
-            draw_row(i, p.names, help, pen, mut v) { mut v =>
-                if coming {
-                    ui.kit.progress_bar(mut v, "bar", a.received.to_f32() / (p.mb * 1_000_000).to_f32(), 90.0, pen.theme)
-                    ui.kit.button(mut v, "stop", "Cancel", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .StopDownload)
-                } else if have && i >= bloodvox.models.BUILT_IN {
-                    ui.kit.button(mut v, "remove", "Remove", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, pen.theme, .Remove(i))
-                } else if !have {
-                    ui.kit.button(mut v, "get", "Download", ui.kit.ButtonStyle { size: .Sm, disabled: a.downloading is .Some(_) }, pen.theme, .Download(i))
-                }
-            }
-        }
-    }
-}
 
 priv fn draw_shortcuts(a: App, pen: Pen, mut v: ui.View<Msg>) {
     let words = if !a.refused.is_empty() { a.refused.clone() } else if a.recording is .Some(_) { "Press the new keys with ⌃, ⌥ or ⌘, or F1 to F12. Esc keeps the old ones." } else { "Each function has its own keys, and they work in every app." }
@@ -285,12 +174,6 @@ priv fn draw_settings(a: App, pen: Pen, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn draw_answer(ix: u64, name: str, help: str, button: str, link: Link, pen: Pen, mut v: ui.View<Msg>) {
-    draw_row(ix, name, help, pen, mut v) { mut v =>
-        if !button.is_empty() { ui.kit.button(mut v, "open", button, ui.kit.ButtonStyle { size: .Sm }, pen.theme, .Open(link)) }
-    }
-}
-
 priv fn draw_help(a: App, pen: Pen, mut v: ui.View<Msg>) {
     draw_heading("Help", if a.problem.is_empty() { "How to use Bloodvox, and what to do when something is wrong." } else { a.problem.clone() }, pen, mut v)
     v.col("use", ui.Box { style: pen.group }) { mut v =>
@@ -332,36 +215,3 @@ priv fn draw_pill(a: App, mut v: ui.View<Msg>) {
 }
 
 pub fn App.pill_w(a: App) -> f32 { if a.heard.is_empty() { 300.0 } else { 460.0 } }
-
-pub fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
-    sh.window_with(.Main, "Bloodvox", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(WIDTH, HEIGHT), min: .Some(ui.Size.new(WIDTH, 460.0)), close: .Ask, visible: a.window_open }, theme: a.scheme(), capacity: 1024 })
-    sh.on_close(.Closed)
-    if a.phase == .Listening || a.phase == .Writing {
-        sh.window_with(.Pill, "Bloodvox dictation", ui.app.WindowSpec { kind: .OverlayHud { size: ui.Size.new(a.pill_w(), 56.0), origin: .Some(ui.app.Point.new((a.screen_w - a.pill_w()) / 2.0, 96.0)), ignores_mouse: true } })
-    }
-    sh.on_quit(.Quit)
-    if a.wake_fd >= 0 { sh.fd(a.wake_fd, .Tick) }
-    if a.phase == .Listening { sh.every("meter", std.time.millis(40), .Tick) }
-    if a.meeting.status == .Live { sh.every("meeting", std.time.millis(250), .Tick) }
-    if a.downloading is .Some(_) { sh.every("download", std.time.millis(500), .Tick) }
-    if a.updates { sh.every("updates", std.time.millis(86_400_000), .LookForUpdate) }
-    if a.phase == .NeedsPermission || !a.window_open { sh.every("look", std.time.millis(1000), .Tick) }
-}
-
-test "every page draws in every state" {
-    for tab in TABS {
-        for phase in [Phase.Loading, Phase.NeedsPermission, Phase.Ready, Phase.Listening, Phase.Writing] {
-            for status in [bloodvox.meeting.Status.Idle, .Live, .Paused, .Ending, .Ended] {
-                let a = App { tab, phase, last: "Xin chào", last_ms: 120, level: 0.5, recording: .Some(.Toggle), downloading: .Some(3), languages_open: true, engine: if status == .Live { .Server } else { .TinyAsr } }
-                a.installed = Vec.filled<bool>(bloodvox.models.PACKS.len(), true)
-                a.meeting.status = status
-                for i in 0..50u64 { let _ = a.meeting.add(i * 16_000, "Xin chào") }
-                for win in [Win.Main, Win.Pill] {
-                    let w = ui.Scene.open<Msg>(1024, WIDTH, HEIGHT)
-                    let sh = ui.FakeShell {}
-                    let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => draw(win, s, mut v) })
-                }
-            }
-        }
-    }
-}
