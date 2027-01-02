@@ -1,6 +1,5 @@
 namespace bloodvox.dictation
 
-/// One shortcut, ⌥ Space, that belongs to `f`.
 priv fn fresh(f: Feature) -> PushToTalk {
     let hotkeys = Hotkeys {}
     hotkeys.assign(f, .Some(Hotkey { alt: true, code: SPACE }))
