@@ -2,8 +2,8 @@
 # Builds "build/Bloodvox.app". Run scripts/fetch-tinyasr.sh first.
 set -eu
 cd "$(dirname "$0")/.."
-version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' app.blood)
-[ -n "$version" ] || { echo "no VERSION in app.blood" >&2; exit 1; }
+version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' windows/app.blood)
+[ -n "$version" ] || { echo "no VERSION in windows/app.blood" >&2; exit 1; }
 app="build/Bloodvox.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources/models"
 blood build bloodvox.main --opt 3 -o "$app/MacOS/bloodvox"
