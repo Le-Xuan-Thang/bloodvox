@@ -1,5 +1,4 @@
 #!/bin/sh
-# Builds "build/Bloodvox.app". Run scripts/fetch-tinyasr.sh first.
 set -eu
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' windows/app.blood)
@@ -25,6 +24,8 @@ cat > "$app/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key>
   <string>Bloodvox uses the microphone to transcribe speech locally on this Mac.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Bloodvox listens to the sound this Mac plays to transcribe online meetings and videos.</string>
 </dict>
 </plist>
 PLIST

@@ -1,0 +1,178 @@
+namespace bloodvox.sound
+
+const RATE: f64 = 16000.0
+const SYSTEM: u32 = 1
+const OUTPUT: u32 = 0x644f_7574
+const SPEED: u32 = 0x6e73_7274
+const NAME: u32 = 0x7475_6964
+const DONT_WAIT: i32 = 0x80
+const ROOM: i32 = 4_000_000
+
+pub struct Sound {
+    priv tap: u32 = 0
+    priv device: u32 = 0
+    priv listener: u64 = 0
+    priv output: u32 = 0
+    priv ear: i32 = -1
+    priv hand: i32 = -1
+    priv slow: Resampler = Resampler.new(48000.0)
+}
+
+pub fn Sound.new() -> Sound { Sound {} }
+pub fn Sound.is_open(s: Sound) -> bool { s.listener != 0 }
+
+priv fn id(name: u32) -> u32 needs { bloodvox.mac.Sys } {
+    let size: u32 = 4
+    let value: u32 = 0
+    if bloodvox.mac.Sys.property_id(SYSTEM, bloodvox.mac.Property { name }, 0, 0, mut size, mut value) != 0 { return 0 }
+    value
+}
+
+pub fn Sound.start(mut s: Sound) -> bool needs { bloodvox.mac.Sys, bloodvox.wake.Socket } {
+    s.stop()
+    if s.ear < 0 {
+        let pair = bloodvox.wake.Bell.new()
+        s.ear = pair.ear
+        s.hand = pair.hand
+        if s.ear < 0 { return false }
+        let room = ROOM
+        let _ = bloodvox.mac.Sys.socket_set(s.hand, 0xffff, 0x1001, mut room, 4)
+        let _ = bloodvox.mac.Sys.socket_set(s.ear, 0xffff, 0x1002, mut room, 4)
+    }
+    let what = bloodvox.mac.Sys.all_sound_but(bloodvox.mac.Sys.alloc(bloodvox.mac.Sys.sound_tap_class()), bloodvox.mac.Sys.array(bloodvox.mac.Sys.array_class()))
+    defer bloodvox.mac.Sys.cf_release(what)
+    bloodvox.mac.Sys.set_private(what, true)
+    let tap: u32 = 0
+    if bloodvox.mac.Sys.sound_tap(what, mut tap) != 0 || tap == 0 { return false }
+    s.tap = tap
+    let name = bloodvox.mac.sound_text(tap, NAME)
+    let .Some(plan) = bloodvox.mac.plist("<dict><key>uid</key><string>bloodvox-$name</string><key>name</key><string>Bloodvox</string><key>private</key><true/><key>tapautostart</key><true/><key>taps</key><array><dict><key>uid</key><string>$name</string><key>drift</key><true/></dict></array></dict>") else { s.stop(); return false }
+    defer bloodvox.mac.Sys.cf_release(plan)
+    let device: u32 = 0
+    if bloodvox.mac.Sys.device_new(plan, mut device) != 0 || device == 0 { s.stop(); return false }
+    s.device = device
+    s.slow = Resampler.new(speed(device))
+    s.output = id(OUTPUT)
+    let listener: u64 = 0
+    if bloodvox.mac.Sys.device_listen(device, bloodvox.mac.Sys.on_sound_symbol(), s.hand.to_u64(), mut listener) != 0 { s.stop(); return false }
+    s.listener = listener
+    if bloodvox.mac.Sys.device_start(device, listener) != 0 { s.stop(); return false }
+    true
+}
+
+priv fn speed(device: u32) -> f64 needs { bloodvox.mac.Sys } {
+    let size: u32 = 8
+    let rate: f64 = 0.0
+    if bloodvox.mac.Sys.property_rate(device, bloodvox.mac.Property { name: SPEED }, 0, 0, mut size, mut rate) != 0 || rate < 4000.0 { return 48000.0 }
+    rate
+}
+
+pub fn Sound.stop(mut s: Sound) needs { bloodvox.mac.Sys } {
+    if s.listener != 0 {
+        let _ = bloodvox.mac.Sys.device_stop(s.device, s.listener)
+        let _ = bloodvox.mac.Sys.device_forget(s.device, s.listener)
+    }
+    if s.device != 0 { let _ = bloodvox.mac.Sys.device_drop(s.device) }
+    if s.tap != 0 { let _ = bloodvox.mac.Sys.sound_tap_drop(s.tap) }
+    s.listener = 0
+    s.device = 0
+    s.tap = 0
+    if s.ear >= 0 { let _ = s.taken() }
+}
+
+priv fn Sound.taken(s: Sound) -> Vec<f32> needs { bloodvox.mac.Sys } {
+    let out: Vec<f32> = []
+    let chunk: [f32; 2048] = [0.0; 2048]
+    while true {
+        let n = bloodvox.mac.Sys.socket_get(s.ear, mut chunk, 8192, DONT_WAIT)
+        if n <= 0 { break }
+        for x in chunk[0..n.to_u64() / 4] { out.push(x) }
+    }
+    move out
+}
+
+pub fn Sound.drain(mut s: Sound) -> Vec<f32> needs { bloodvox.mac.Sys, bloodvox.wake.Socket } {
+    if !s.is_open() { return [] }
+    let raw = s.taken()
+    let out = s.slow.push(raw)
+    if id(OUTPUT) != s.output || speed(s.device) != s.slow.rate { let _ = s.start() }
+    move out
+}
+
+@c_fn("bloodvox_on_sound")
+pub fn on_sound(_device: u32, _now: u64, input: u64, _at: u64, _output: u64, _output_at: u64, user: u64) -> i32 needs { bloodvox.mac.Sys } {
+    if input == 0 { return 0 }
+    let s = bloodvox.mac.Sounds {}
+    let _ = bloodvox.mac.Sys.read_sounds(mut s, input, 24)
+    if s.count > 0 && s.data != 0 && s.bytes > 0 { let _ = bloodvox.mac.Sys.socket_put(user.to_i32(), s.data, s.bytes.to_u64(), DONT_WAIT) }
+    0
+}
+
+const WINGS: u64 = 12
+const FINE: u64 = 128
+
+pub struct Resampler { priv rate: f64, priv curve: Vec<f32>, priv buf: Vec<f32>, priv at: f64, priv reach: u64 }
+
+pub fn Resampler.new(rate: f64) -> Resampler {
+    let wide = std.f64.max(rate / RATE, 1.0)
+    let curve: Vec<f32> = [0.9]
+    for i in 1..WINGS * FINE + 2 {
+        let x = i.to_f64() / FINE.to_f64()
+        let p = std.f64.PI * 0.9 * x
+        let window = 0.5 + 0.5 * std.f64.cos(std.f64.PI * x / WINGS.to_f64())
+        curve.push(if x >= WINGS.to_f64() { 0.0 } else { (0.9 * std.f64.sin(p) / p * window).to_f32() })
+    }
+    let reach = (wide * WINGS.to_f64()).to_u64() + 1
+    Resampler { rate, curve: move curve, buf: Vec.filled<f32>(reach, 0.0), at: reach.to_f64(), reach }
+}
+
+pub fn Resampler.push(mut r: Resampler, pcm: [f32]) -> Vec<f32> {
+    for x in pcm { r.buf.push(x) }
+    let out: Vec<f32> = []
+    let step = r.rate / RATE
+    let wide = std.f64.max(step, 1.0)
+    while r.at.to_u64() + r.reach < r.buf.len() {
+        let middle = r.at.to_u64()
+        let sum: f32 = 0.0
+        for k in middle - r.reach + 1..middle + r.reach + 1 {
+            let d = k.to_f64() - r.at
+            let x = (if d < 0.0 { -d } else { d }) / wide * FINE.to_f64()
+            let i = x.to_u64()
+            if i >= WINGS * FINE { continue }
+            let part = (x - i.to_f64()).to_f32()
+            sum += r.buf[k] * (r.curve[i] * (1.0 - part) + r.curve[i + 1] * part)
+        }
+        out.push(sum / wide.to_f32())
+        r.at += step
+    }
+    let past = r.at.to_u64() - r.reach
+    if past > 0 { r.buf = r.buf.slice(std.num.min(past, r.buf.len()), r.buf.len()); r.at -= past.to_f64() }
+    move out
+}
+
+priv fn wave(rate: f64, tone: f64, samples: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..samples { out.push((0.5 * std.f64.sin(2.0 * std.f64.PI * tone * i.to_f64() / rate)).to_f32()) }
+    move out
+}
+
+priv fn loudest(pcm: [f32]) -> f32 { let m: f32 = 0.0; for x in pcm { m = std.f32.max(m, if x < 0.0 { -x } else { x }) }; m }
+
+test "speech tones pass at every rate and keep their time" {
+    for rate in [48000.0f64, 44100.0, 24000.0, 16000.0, 8000.0] {
+        let r = Resampler.new(rate)
+        let pcm = wave(rate, 1000.0, rate.to_u64())
+        let out: Vec<f32> = []
+        let i: u64 = 0
+        while i < pcm.len() { let end = std.num.min(i + 512, pcm.len()); for x in r.push(pcm[i..end]) { out.push(x) }; i = end }
+        assert out.len() > 15_900 && out.len() <= 16_000
+        let want = wave(16000.0, 1000.0, out.len())
+        for k in 200..out.len() - 200 { let d = out[k] - want[k]; assert d < 0.02 && d > -0.02 }
+    }
+}
+
+test "tones above the new range are removed" {
+    let r = Resampler.new(48000.0)
+    let out = r.push(wave(48000.0, 11000.0, 48_000))
+    assert loudest(out[200..out.len() - 200]) < 0.01
+}
