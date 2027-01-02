@@ -8,9 +8,27 @@ priv fn follow(mut s: State, text: str) -> bool needs { bloodvox.mac.Sys } {
     true
 }
 
+priv fn deliver(mut s: State, text: str, problem: str) needs { bloodvox.mac.Sys } {
+    let sent = if s.app.insert == .Type { bloodvox.paste.type_out(text) } else { bloodvox.paste.insert(text) }
+    if s.app.copy && s.app.insert == .Type { let _ = bloodvox.paste.copy(text) }
+    s.app.last = text.clone()
+    s.held = ""
+    s.keys.forget_touch()
+    s.placed = if sent { text.clone() } else { "" }
+    settle(mut s, if sent { problem } else { "Could not type. The text is below." })
+}
+
+priv fn check(mut s: State, text: str) {
+    s.check_id += 1
+    s.asks.push(.Check { id: s.check_id, provider: s.provider(), text: text.clone(), rules: s.app.corrections.clone() })
+}
+
 priv fn begin(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys } {
     s.app.problem = ""
     if !s.loaded { settle(mut s, "Still loading the speech model."); return }
+    s.check_id += 1
+    close_review(mut s)
+    s.placed = ""
     if s.mic.start() {
         s.app.phase = .Listening
         s.app.heard = ""

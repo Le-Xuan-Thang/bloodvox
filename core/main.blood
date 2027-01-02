@@ -34,21 +34,30 @@ pub fn main() -> u8 {
         defer std.sync.Channel.release(move wanted)
         let asked: std.sync.Channel<bool> = std.sync.Channel.unbounded()
         defer std.sync.Channel.release(move asked)
+        let asks: std.sync.Channel<Ask> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move asks)
+        let latest = std.sync.Shared.new_atomic<u64>(0)
+        defer std.sync.Shared.release_atomic(move latest)
         let bell = bloodvox.wake.Bell.new()
+        let screen = bloodvox.mac.Sys.display_bounds(bloodvox.mac.Sys.main_display())
         let s = State {
             bell
             built_in: dir.clone()
             mine: mine.clone()
-            app: bloodvox.app.App { language: kept.language.clone(), engine: kept.engine, installed: bloodvox.models.installed(dir, mine), hotkeys: kept.hotkeys, insert: kept.insert, look: kept.look, live: kept.live, updates: kept.updates, copy: kept.copy, wake_fd: bell.ear, screen_w: bloodvox.mac.Sys.display_bounds(bloodvox.mac.Sys.main_display()).w.to_f32() }
+            app: bloodvox.app.App { language: kept.language.clone(), engine: kept.engine, installed: bloodvox.models.installed(dir, mine), hotkeys: kept.hotkeys, insert: kept.insert, look: kept.look, live: kept.live, updates: kept.updates, copy: kept.copy, corrections: kept.corrections.clone(), check: kept.check, brief: kept.brief, source: kept.source, subtitles: kept.subtitles, into: kept.into.clone(), ahead: kept.ahead, panel: bloodvox.subtitles.Panel.new(kept.subtitles, kept.frame, screen.w.to_f32(), screen.h.to_f32()), wake_fd: bell.ear, screen_w: screen.w.to_f32(), screen_h: screen.h.to_f32() }
             keys: bloodvox.keyboard.Keyboard.new(kept.hotkeys, bell)
             mic: bloodvox.mic.Mic.new()
         }
         s.app.server_url.set(kept.server_url)
         s.app.server_model.set(kept.server_model)
+        s.app.check_url.set(kept.check_url)
+        s.app.check_model.set(kept.check_model)
         scope {
             let worker = fork { work(dir, mine, jobs, done, bell) }
             let getter = fork { download(mine, wanted, done, bell) }
             let watcher = fork { watch(asked, done, bell) }
+            let reader = fork { proofread(asks, latest, done, bell) }
+            if !kept.check_url.is_empty() { let _ = asks.try_send(.FindKey { origin: bloodvox.proof.origin(kept.check_url) }) }
             if s.app.updates { let _ = asked.try_send(true) }
             let r = ui.app.Runner.open<bloodvox.app.Win, bloodvox.app.Msg>()
             defer r.close()
@@ -103,6 +112,9 @@ pub fn main() -> u8 {
                         .MeetingEnd => end_meeting(mut s, jobs)
                         .ShowFiles => show_files() catch { _ => s.app.problem = "Could not open ${meetings_dir()}" }
                     }
+                    let id = s.check_id
+                    latest.with { w => w.store(id, .Release) }
+                    for a in std.mem.take(mut s.asks) { let _ = asks.try_send(a.clone()) }
                 } },
             ) {}
             if s.app.meeting.status == .Live || s.app.meeting.status == .Paused { end_meeting(mut s, jobs) }
@@ -110,10 +122,13 @@ pub fn main() -> u8 {
             std.sync.Channel.close(jobs)
             std.sync.Channel.close(wanted)
             std.sync.Channel.close(asked)
+            std.sync.Channel.close(asks)
             let _ = std.tasks.Task.join(move worker)
             let _ = std.tasks.Task.join(move getter)
             let _ = std.tasks.Task.join(move watcher)
+            let _ = std.tasks.Task.join(move reader)
             collect(mut s, done)
+            if !s.held.is_empty() { deliver(mut s, std.mem.take(mut s.held), "") }
         }
         0
     }

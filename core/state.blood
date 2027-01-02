@@ -16,6 +16,10 @@ struct State {
     cutter: bloodvox.meeting.Segmenter = bloodvox.meeting.Segmenter.new()
     live: LiveText = LiveText {}
     stop_at: Option<u64> = .None
+    asks: Vec<Ask> = []
+    check_id: u64 = 0
+    held: str = ""
+    placed: str = ""
     loaded: bool = false
     built_in: str
     mine: str
@@ -29,13 +33,16 @@ pub fn State.job(s: State, move pcm: Vec<f32>, purpose: Use) -> Job {
 }
 
 priv fn save(a: bloodvox.app.App) needs { std.sys.Env, std.sys.Fs } {
-    bloodvox.settings.save(bloodvox.settings.Settings { language: a.language.clone(), hotkeys: a.hotkeys, insert: a.insert, look: a.look, live: a.live, updates: a.updates, copy: a.copy, engine: a.engine, server_url: a.server_url.value.clone(), server_model: a.server_model.value.clone() }) catch { _ => return }
+    bloodvox.settings.save(bloodvox.settings.Settings { language: a.language.clone(), hotkeys: a.hotkeys, insert: a.insert, look: a.look, live: a.live, updates: a.updates, copy: a.copy, engine: a.engine, server_url: a.server_url.value.clone(), server_model: a.server_model.value.clone(), corrections: a.corrections.clone(), check: a.check, check_url: a.check_url.value.clone(), check_model: a.check_model.value.clone(), brief: a.brief, source: a.source, subtitles: a.subtitles, into: a.into.clone(), ahead: a.ahead, frame: a.panel.moved }) catch { _ => return }
 }
+
+pub fn State.provider(s: State) -> bloodvox.proof.Provider { .{ url: s.app.check_url.value.clone(), model: s.app.check_model.value.clone(), brief: s.app.brief } }
 
 priv fn settle(mut s: State, problem: str) {
     s.keys.complete()
     s.live.on = false
     s.live.typed = ""
+    s.app.checking = false
     s.app.heard = ""
     s.app.problem = problem.clone()
     s.app.phase = if s.loaded { .Ready } else { .Loading }

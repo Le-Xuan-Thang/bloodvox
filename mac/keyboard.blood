@@ -12,7 +12,13 @@ const KEY_UP: u32 = 11
 const TAP_TIMED_OUT: u32 = 0xffff_fffe
 const TAP_DISABLED: u32 = 0xffff_ffff
 
-struct Listener { ptt: bloodvox.dictation.PushToTalk, tap: Option<bloodvox.mac.Ref> = .None, actions: Vec<bloodvox.dictation.Action> = [], bell: bloodvox.wake.Bell, touched: bool = false }
+struct Listener {
+    ptt: bloodvox.dictation.PushToTalk
+    tap: Option<bloodvox.mac.Ref> = .None
+    actions: Vec<bloodvox.dictation.Action> = []
+    bell: bloodvox.wake.Bell
+    touches: u64 = 0
+}
 
 @derive(Copy) pub struct Keyboard { priv boxed: u64 }
 
@@ -45,8 +51,10 @@ priv fn Keyboard.ring(k: Keyboard) needs { bloodvox.wake.Socket } {
 
 pub fn Keyboard.take(k: Keyboard) -> Vec<bloodvox.dictation.Action> { k.with { mut l => std.mem.take(mut l.actions) } }
 pub fn Keyboard.complete(k: Keyboard) { k.with { mut l => l.ptt.complete() } }
-pub fn Keyboard.touched(k: Keyboard) -> bool { k.with { mut l => l.touched } }
-pub fn Keyboard.forget_touch(k: Keyboard) { k.with { mut l => l.touched = false } }
+pub fn Keyboard.touched(k: Keyboard) -> bool { k.with { mut l => l.touches > 0 } }
+pub fn Keyboard.forget_touch(k: Keyboard) { k.with { mut l => l.touches = 0 } }
+pub fn Keyboard.forgive(k: Keyboard) { k.with { mut l => if l.touches > 0 { l.touches -= 1 } } }
+pub fn Keyboard.set_checking(k: Keyboard, on: bool) { k.with { mut l => l.ptt.checking = on } }
 pub fn Keyboard.set_meeting(k: Keyboard, on: bool) { k.with { mut l => l.ptt.in_meeting = on } }
 pub fn Keyboard.record(k: Keyboard, f: bloodvox.dictation.Feature) -> bool { k.with { mut l => l.ptt.start_recording(f) } }
 pub fn Keyboard.cancel_recording(k: Keyboard) { k.with { mut l => l.ptt.recording = .None } }
@@ -78,7 +86,7 @@ pub fn on_key(_proxy: u64, kind: u32, event: u64, user: u64) -> u64 needs { bloo
         return event
     }
     if bloodvox.mac.Sys.event_field(event, USER_DATA) == OWN_EVENT { return event }
-    if kind == LEFT_CLICK || kind == RIGHT_CLICK { k.with { mut l => l.touched = true }; return event }
+    if kind == LEFT_CLICK || kind == RIGHT_CLICK { k.with { mut l => l.touches += 1 }; return event }
     let held = held_in(bloodvox.mac.Sys.event_flags(event))
     k.with { mut l => l.ptt.hold(held) }
     if kind != KEY_DOWN && kind != KEY_UP { return event }
@@ -86,7 +94,7 @@ pub fn on_key(_proxy: u64, kind: u32, event: u64, user: u64) -> u64 needs { bloo
     let state: bloodvox.dictation.KeyState = if kind == KEY_DOWN { .Down } else { .Up }
     let swallow = k.with { mut l => l.feed(.{ key: .Code(code), state }) }
     if swallow { return 0 }
-    if state == .Down && !is_echo(code, bloodvox.mac.Sys.event_field(event, SENDER)) { k.with { mut l => l.touched = true } }
+    if state == .Down && !is_echo(code, bloodvox.mac.Sys.event_field(event, SENDER)) { k.with { mut l => l.touches += 1 } }
     event
 }
 

@@ -176,3 +176,13 @@ test "a combination cannot serve two features" {
     assert p.recording == .Some(.Hold)
     assert p.on_key(code(BACKQUOTE, .Down)) == .Some(.Recorded)
 }
+
+test "escape stops waiting for the language model, once" {
+    let p = fresh(.Toggle)
+    p.state = .Busy
+    assert !p.suppresses(code(ESCAPE, .Down)) && p.on_key(code(ESCAPE, .Down)) == .None
+    let _ = p.on_key(code(ESCAPE, .Up))
+    p.checking = true
+    assert p.suppresses(code(ESCAPE, .Down)) && p.on_key(code(ESCAPE, .Down)) == .Some(.Skip)
+    assert p.state == .Busy && p.on_key(code(ESCAPE, .Down)) == .None
+}

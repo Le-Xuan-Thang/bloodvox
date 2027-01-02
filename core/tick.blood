@@ -27,6 +27,7 @@ priv fn tick(mut s: State, jobs: std.sync.Channel<Work>, done: std.sync.Channel<
             .Recorded => { s.app.recording = .None; s.app.refused = ""; s.app.hotkeys = s.keys.hotkeys(); save(s.app) }
             .Taken { by } => s.app.refused = "Those keys already belong to “${bloodvox.app.feature_name(by)}”. Press others, or Esc."
             .Meeting => flip_meeting(mut s, jobs)
+            .Skip => if !s.held.is_empty() { s.check_id += 1; deliver(mut s, std.mem.take(mut s.held), "") }
             .Stop => s.stop_at = .Some(now + TAIL_NS)
             .Cancel => {
                 let _ = s.mic.finish()
@@ -57,6 +58,7 @@ priv fn tick(mut s: State, jobs: std.sync.Channel<Work>, done: std.sync.Channel<
             if !sent { settle(mut s, "The speech model is not running.") }
         }
     }
+    if s.app.review_until is .Some(at) && now >= at { close_review(mut s) }
     if s.app.meeting.status == .Live { hear(mut s, s.mic.drain(), jobs) }
     if s.app.downloading is .Some(ix) { s.app.received = size_of(bloodvox.models.part(s.mine, ix)) }
     collect(mut s, done)

@@ -7,7 +7,7 @@ namespace bloodvox.dictation
 @derive(Copy, Eq, Show) pub enum State { Idle, Listening, Busy }
 @derive(Copy, Eq, Show) pub enum Feature { Hold, Toggle, Meeting }
 pub const FEATURES: [Feature; 3] = [.Hold, .Toggle, .Meeting]
-@derive(Copy, Eq, Show) pub enum Action { Start { by: Feature }, Stop, Cancel, Meeting, Recorded, Taken { by: Feature } }
+@derive(Copy, Eq, Show) pub enum Action { Start { by: Feature }, Stop, Cancel, Skip, Meeting, Recorded, Taken { by: Feature } }
 
 pub const SPACE: u16 = 49
 pub const ESCAPE: u16 = 53
@@ -85,6 +85,7 @@ priv fn Hotkey.fits(h: Hotkey, held: [bool; 4]) -> bool {
     state: State = .Idle
     active: Feature = .Hold
     in_meeting: bool = false
+    checking: bool = false
     held: [bool; 4] = [false; 4]
     down: Option<u16> = .None
     armed: bool = false
@@ -117,7 +118,7 @@ pub fn PushToTalk.suppresses(p: PushToTalk, e: KeyEvent) -> bool {
     let .Code(c) = e.key else { return false }
     if p.recording is .Some(_) && e.state == .Down { return true }
     if p.down == .Some(c) { return p.armed }
-    if c == ESCAPE && e.state == .Down && p.state == .Listening { return true }
+    if c == ESCAPE && e.state == .Down && (p.state == .Listening || p.checking) { return true }
     e.state == .Down && p.acts(c) is .Some(_)
 }
 
@@ -135,6 +136,7 @@ pub fn PushToTalk.on_key(mut p: PushToTalk, e: KeyEvent) -> Option<Action> {
             p.state = .Idle
             .Some(.Cancel)
         }
+        .Code(c) if c == ESCAPE && e.state == .Down && p.checking => { p.checking = false; .Some(.Skip) }
         .Code(c) => if e.state == .Down { p.press(c) } else { p.release(c) }
     }
 }
@@ -181,7 +183,7 @@ pub fn PushToTalk.start_recording(mut p: PushToTalk, f: Feature) -> bool {
     true
 }
 
-pub fn PushToTalk.complete(mut p: PushToTalk) { p.state = .Idle }
+pub fn PushToTalk.complete(mut p: PushToTalk) { p.state = .Idle; p.checking = false }
 
 pub fn PushToTalk.flip(mut p: PushToTalk) -> Option<Action> {
     match p.state {

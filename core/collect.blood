@@ -12,6 +12,7 @@ priv fn collect(mut s: State, done: std.sync.Channel<Done>) needs { bloodvox.mac
             }
             .Live { id, text } => {
                 if id != s.live.id || !s.live.on || s.app.phase != .Listening || text.is_empty() { continue }
+                text = bloodvox.corrections.fix(text, s.app.corrections)
                 if !(s.live.at_cursor && follow(mut s, text)) { s.app.heard = text }
             }
             .Fetched { pack: _, problem } => {
@@ -19,12 +20,20 @@ priv fn collect(mut s: State, done: std.sync.Channel<Done>) needs { bloodvox.mac
                 s.app.download_note = problem
                 s.app.installed = bloodvox.models.installed(s.built_in, s.mine)
             }
+            .Tested { note } => s.app.check_note = note
+            .HasKey { origin, saved } => if origin == bloodvox.proof.origin(s.app.check_url.value) {
+                if !saved && !s.app.check_key.value.is_empty() { s.app.check_note = "The key could not be saved. Check that it was copied whole." }
+                if saved { s.app.check_key.set("") }
+                s.app.has_key = saved
+            }
+            .Checked { id, review, problem } => if id == s.check_id { checked(mut s, move review, problem) }
             .Looked(answer) => match answer {
                 .Newer { version } => { s.app.newest = version; s.app.update_note = "" }
                 .Current => { s.app.newest = ""; s.app.update_note = "You have the newest version." }
                 .Unknown { why } => s.app.update_note = why
             }
             .Text { text, ms, purpose } => {
+                text = bloodvox.corrections.fix(text, s.app.corrections)
                 match purpose {
                     .Dictation => {}
                     .Passage(at) => { note(mut s, at, text); continue }
@@ -39,13 +48,20 @@ priv fn collect(mut s: State, done: std.sync.Channel<Done>) needs { bloodvox.mac
                     let copied = s.app.copy && bloodvox.paste.copy(text)
                     let place = if copied { "The full text is below and on the clipboard." } else { "The full text is below." }
                     settle(mut s, if kept { "" } else { "The last corrections were not typed. $place" })
+                    if kept { s.placed = text.clone() }
+                    if s.app.check { check(mut s, text) }
                     continue
                 }
-                let sent = if s.app.insert == .Type { bloodvox.paste.type_out(text) } else { bloodvox.paste.insert(text) }
-                if s.app.copy && s.app.insert == .Type { let _ = bloodvox.paste.copy(text) }
                 s.app.last = text.clone()
                 s.app.last_ms = ms
-                settle(mut s, if sent { "" } else { "Could not type. The text is below." })
+                if s.app.check {
+                    check(mut s, text)
+                    s.held = move text
+                    s.app.checking = true
+                    s.keys.set_checking(true)
+                    continue
+                }
+                deliver(mut s, text, "")
             }
         }
     }
