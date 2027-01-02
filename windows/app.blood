@@ -1,16 +1,12 @@
-/// What the windows show and what each message asks for. No macOS calls here: `bloodvox`
-/// carries out the work.
 namespace bloodvox.app
 
 @derive(Copy, Eq, Show) pub enum Win { Main, Pill }
 
-/// What the app is doing.
 @derive(Copy, Eq, Show) pub enum Phase { Loading, NeedsPermission, Ready, Listening, Writing }
 
 @derive(Copy, Eq, Show) pub enum Tab { Dictate, Meeting, Models, Shortcuts, Settings, Help }
 const TABS: [Tab; 6] = [.Dictate, .Meeting, .Models, .Shortcuts, .Settings, .Help]
 
-/// A place outside the app.
 @derive(Copy, Eq, Show) pub enum Link { Source, Guide, Report, Release, Accessibility, Microphone }
 
 pub enum Msg {
@@ -30,9 +26,7 @@ pub struct App {
     phase: Phase = .Loading
     problem: str = ""
     last: str = ""
-    /// Whether to show words while they are being spoken.
     live: bool = false
-    /// The words so far, when they cannot go to the cursor and the pill shows them instead.
     heard: str = ""
     last_ms: u64 = 0
     level: f32 = 0.0
@@ -42,36 +36,24 @@ pub struct App {
     engine: bloodvox.settings.Engine = .TinyAsr
     server_url: ui.TextField = ui.TextField {}
     server_model: ui.TextField = ui.TextField {}
-    /// What the last test of the server said.
     server_note: str = ""
-    /// Which of `bloodvox.models.PACKS` can be used now.
     installed: Vec<bool> = []
     downloading: Option<u64> = .None
-    /// Compressed bytes received so far.
     received: u64 = 0
     download_note: str = ""
     insert: bloodvox.settings.Insert = .Paste
     look: bloodvox.settings.Look = .Dark
     hotkeys: bloodvox.dictation.Hotkeys = bloodvox.dictation.Hotkeys.standard()
-    /// What started the current dictation.
     active: bloodvox.dictation.Feature = .Hold
-    /// The feature that waits for the user to press a new shortcut.
     recording: Option<bloodvox.dictation.Feature> = .None
-    /// Why the pressed combination was refused.
     refused: str = ""
-    /// Whether every dictation also goes to the clipboard.
     copy: bool = true
-    /// Whether to look for a new version by itself.
     updates: bool = true
-    /// The newer version that can be downloaded, or empty.
     newest: str = ""
-    /// What the last look for one found otherwise.
     update_note: str = ""
     meeting: bloodvox.meeting.Meeting = bloodvox.meeting.Meeting {}
     window_open: bool = true
-    /// Width of the main display in points.
     screen_w: f32 = 1500.0
-    /// Readable when there is news.
     wake_fd: i32 = -1
 }
 
@@ -80,7 +62,6 @@ const HEIGHT: f32 = 600.0
 const SIDE: f32 = 190.0
 
 pub const VERSION: str = "0.1.1"
-/// The project on GitHub.
 pub const REPO: str = "Le-Xuan-Thang/bloodvox"
 
 pub fn address(link: Link) -> str {
@@ -127,7 +108,6 @@ pub fn App.hint(a: App) -> str {
     a.how()
 }
 
-/// How to dictate with the current shortcuts.
 priv fn App.how(a: App) -> str {
     match a.hotkeys.hold {
         .Some(h) => match a.hotkeys.toggle {
@@ -141,18 +121,15 @@ priv fn App.how(a: App) -> str {
     }
 }
 
-/// `m:ss`
 pub fn clock(seconds: f32) -> str {
     let s = seconds.to_u64()
     let rest = s % 60
     if rest < 10 { "${s / 60}:0$rest" } else { "${s / 60}:$rest" }
 }
 
-/// The kit's name for the chosen look.
 priv fn App.scheme(a: App) -> ui.tokens.Theme { if a.look == .Light { .Light } else { .Dark } }
 priv fn App.colors(a: App) -> ui.Theme { if a.look == .Light { ui.Theme.light() } else { ui.Theme.dark() } }
 
-/// The styles every page shares.
 @derive(Copy) struct Pen { title: ui.StyleId, body: ui.StyleId, muted: ui.StyleId, keys: ui.StyleId, group: ui.StyleId, chip: ui.StyleId, theme: ui.tokens.Theme }
 
 pub fn draw(w: Win, a: App, mut v: ui.View<Msg>) {
@@ -210,7 +187,6 @@ priv fn draw_tab(tab: Tab, on: bool, ix: u64, t: ui.Theme, mut v: ui.View<Msg>) 
     draw_item(ix, name, symbol, if on { t.text } else { t.muted }, on, t, mut v, .Go(tab))
 }
 
-/// One line of the sidebar.
 priv fn draw_item(ix: u64, name: str, symbol: str, ink: ui.Color, on: bool, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
     let item = v.style(ui.Style { bg: .Some(if on { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), color: .Some(ink), radius: 7.0, font: ui.Font { size_pt: 13.0 }, pad: ui.Insets { left: 36.0, top: 8.0, right: 8.0, bottom: 8.0 } })
     v.stack_ix(ix, ui.Box { h: .Fixed(34.0) }) { mut v =>
@@ -230,7 +206,6 @@ priv fn draw_heading(title: str, words: str, pen: Pen, mut v: ui.View<Msg>) {
     }
 }
 
-/// One setting: what it is on the left, its control on the right.
 priv fn draw_row(ix: u64, name: str, help: str, pen: Pen, mut v: ui.View<Msg>, control: |mut ui.View<Msg>| -> ()) {
     v.col_ix(ix, ui.Box {}) { mut v =>
         if ix > 0 { ui.kit.divider_h(mut v, "line", pen.theme) }
@@ -250,7 +225,6 @@ priv fn draw_ask(a: App, pen: Pen, mut v: ui.View<Msg>) {
     }
 }
 
-/// The languages to choose from, after `auto`.
 pub fn App.languages(a: App) -> Vec<bloodvox.models.Language> { bloodvox.models.languages(a.installed) }
 
 priv fn draw_dictate(a: App, pen: Pen, mut v: ui.View<Msg>) {
@@ -356,7 +330,6 @@ priv fn draw_shortcuts(a: App, pen: Pen, mut v: ui.View<Msg>) {
     }
 }
 
-/// The view shows this many passages; the file has them all.
 const SHOWN: u64 = 40
 
 priv fn draw_meeting(a: App, pen: Pen, mut v: ui.View<Msg>) {
@@ -430,7 +403,6 @@ priv fn draw_settings(a: App, pen: Pen, mut v: ui.View<Msg>) {
     }
 }
 
-/// One answer on the Help page, with a button when there is a place to go.
 priv fn draw_answer(ix: u64, name: str, help: str, button: str, link: Link, pen: Pen, mut v: ui.View<Msg>) {
     draw_row(ix, name, help, pen, mut v) { mut v =>
         if !button.is_empty() { ui.kit.button(mut v, "open", button, ui.kit.ButtonStyle { size: .Sm }, pen.theme, .Open(link)) }
@@ -479,7 +451,6 @@ priv fn draw_pill(a: App, mut v: ui.View<Msg>) {
 
 priv fn length(s: str) -> u64 { let n: u64 = 0; for _ in s.chars() { n += 1 }; n }
 
-/// The last whole words of `text` that fit in `most` characters.
 pub fn ending(text: str, most: u64) -> str {
     let words = text.split(" ")
     let out = ""
@@ -493,11 +464,8 @@ pub fn ending(text: str, most: u64) -> str {
     move out
 }
 
-/// Wider when it shows the words themselves.
 priv fn App.pill_w(a: App) -> f32 { if a.heard.is_empty() { 300.0 } else { 460.0 } }
 
-/// The windows that should be open now. The main window is hidden, never closed: with no window at
-/// all the loop would stop serving the keyboard listener.
 pub fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
     sh.window_with(.Main, "Bloodvox", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(WIDTH, HEIGHT), min: .Some(ui.Size.new(WIDTH, 460.0)), close: .Ask, visible: a.window_open }, theme: a.scheme(), capacity: 1024 })
     sh.on_close(.Closed)
@@ -506,12 +474,10 @@ pub fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
     }
     sh.on_quit(.Quit)
     if a.wake_fd >= 0 { sh.fd(a.wake_fd, .Tick) }
-    // The meter moves while listening; a meeting needs its sound cut up. Otherwise sleep.
     if a.phase == .Listening { sh.every("meter", std.time.millis(40), .Tick) }
     if a.meeting.status == .Live { sh.every("meeting", std.time.millis(250), .Tick) }
     if a.downloading is .Some(_) { sh.every("download", std.time.millis(500), .Tick) }
     if a.updates { sh.every("updates", std.time.millis(86_400_000), .LookForUpdate) }
-    // The permission can arrive at any time, and so can a click that reopens the app.
     if a.phase == .NeedsPermission || !a.window_open { sh.every("look", std.time.millis(1000), .Tick) }
 }
 
