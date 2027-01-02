@@ -87,7 +87,7 @@ pub struct App {
     wake_fd: i32 = -1
 }
 
-pub const VERSION: str = "0.1.1"
+pub const VERSION: str = "0.2.0"
 pub const REPO: str = "Le-Xuan-Thang/bloodvox"
 
 pub fn address(link: Link) -> str {
