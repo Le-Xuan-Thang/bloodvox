@@ -1,0 +1,197 @@
+namespace bloodvox
+
+priv fn models_dir() -> str needs { std.sys.Env, bloodvox.mac.Sys } {
+    if std.sys.Env.var("BLOODVOX_MODELS") is .Some(dir) { return dir }
+    let path = bloodvox.mac.executable()
+    if path.ends_with("/Contents/MacOS/bloodvox") {
+        return "${path[0..path.len() - "/MacOS/bloodvox".len()]}/Resources/models"
+    }
+    "models"
+}
+
+priv fn show_files() needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let dir = meetings_dir()
+    std.sys.Fs.make_dir_all(dir)?
+    show(dir)?
+}
+
+priv fn show(what: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("/usr/bin/open")
+    std.sys.arg(mut cmd, what)
+    let _ = std.sys.Process.run(cmd)?
+}
+
+priv fn new_address(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    s.app.check_note = ""
+    s.app.has_key = false
+    save(s.app)
+    s.asks.push(.FindKey { origin: bloodvox.proof.origin(s.app.check_url.value) })
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodvox.asr.Tiny, bloodvox.voices.Ml, bloodvox.mac.Sys, bloodvox.wake.Socket } {
+        let kept = bloodvox.settings.load()
+        let dir = models_dir()
+        let jobs: std.sync.Channel<Work> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move jobs)
+        let done: std.sync.Channel<Done> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move done)
+        let mine = "${bloodvox.settings.folder() ?? "."}/models"
+        let wanted: std.sync.Channel<Fetch> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move wanted)
+        let asked: std.sync.Channel<bool> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move asked)
+        let asks: std.sync.Channel<Ask> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move asks)
+        let says: std.sync.Channel<Say> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move says)
+        let drafts: std.sync.Channel<Say> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move drafts)
+        let latest = std.sync.Shared.new_atomic<u64>(0)
+        defer std.sync.Shared.release_atomic(move latest)
+        let bell = bloodvox.wake.Bell.new()
+        let screen = bloodvox.mac.Sys.display_bounds(bloodvox.mac.Sys.main_display())
+        let mic = bloodvox.mic.Mic.new()
+        let s = State {
+            bell
+            built_in: dir.clone()
+            mine: mine.clone()
+            app: bloodvox.app.App { language: kept.language.clone(), engine: kept.engine, installed: bloodvox.models.installed(dir, mine), hotkeys: kept.hotkeys, insert: kept.insert, look: kept.look, live: kept.live, updates: kept.updates, copy: kept.copy, corrections: kept.corrections.clone(), check: kept.check, brief: kept.brief, source: kept.source, subtitles: kept.subtitles, into: kept.into.clone(), ahead: kept.ahead, panel: bloodvox.subtitles.Panel.new(kept.subtitles, kept.frame, screen.w.to_f32(), screen.h.to_f32()), wake_fd: bell.ear, screen_w: screen.w.to_f32(), screen_h: screen.h.to_f32() }
+            keys: bloodvox.keyboard.Keyboard.new(kept.hotkeys, bell)
+            mic
+            ears: bloodvox.ears.Ears.new(mic)
+        }
+        s.app.server_url.set(kept.server_url)
+        s.app.server_model.set(kept.server_model)
+        s.app.check_url.set(kept.check_url)
+        s.app.check_model.set(kept.check_model)
+        scope {
+            let worker = fork { work(dir, mine, jobs, done, bell) }
+            let getter = fork { download(mine, wanted, done, bell) }
+            let watcher = fork { watch(asked, done, bell) }
+            let reader = fork { proofread(asks, latest, done, bell) }
+            let first = fork { translate(says, done, bell) }
+            let second = fork { translate(says, done, bell) }
+            let sketcher = fork { sketch(drafts, done, bell) }
+            if !kept.check_url.is_empty() { let _ = asks.try_send(.FindKey { origin: bloodvox.proof.origin(kept.check_url) }) }
+            if s.app.updates { let _ = asked.try_send(true) }
+            let r = ui.app.Runner.open<bloodvox.app.Win, bloodvox.app.Msg>()
+            defer r.close()
+            r.set_quit_policy(.Explicit)
+            while r.next(
+                mut s,
+                { s, mut sh => bloodvox.app.shell(s.app, mut sh) },
+                { w, s, mut v => bloodvox.app.draw(w, s.app, mut v) },
+                { mut s, move m, mut cmds => {
+                    match m {
+                        .Tick => if tick(mut s, jobs, done) { cmds.quit() }
+                        .Closed => open_window(mut s, false)
+                        .Quit => cmds.quit()
+                        .Go { tab } => { s.app.tab = tab; s.app.languages_open = false; s.app.targets_open = false; s.app.refused = ""; if s.app.recording is .Some(_) { s.keys.cancel_recording(); s.app.recording = .None } }
+                        .OpenLanguages => s.app.languages_open = !s.app.languages_open
+                        .SetLanguage { choice } => {
+                            let all = s.app.languages()
+                            s.app.language = if choice >= 1 && choice <= all.len() { all[choice - 1].code.clone() } else { "auto" }
+                            s.app.languages_open = false
+                            save(s.app)
+                        }
+                        .SetEngine { own } => { s.app.engine = if own { .Server } else { .TinyAsr }; save(s.app) }
+                        .EditUrl { change } => { let _ = s.app.server_url.apply_change(change); s.app.server_note = ""; save(s.app) }
+                        .EditModel { change } => { let _ = s.app.server_model.apply_change(change); s.app.server_note = ""; save(s.app) }
+                        .SetSource { source } => set_source(mut s, source, jobs)
+                        .SetSubtitles { place } => {
+                            s.app.panel.send(if place == .Off { s.app.subtitles } else { place }, s.app.screen_w, s.app.screen_h, s.app.subtitles != .Off && s.app.meeting.is_open())
+                            s.app.subtitles = place
+                            s.cutter.brisk = place != .Off
+                            if place == .Off { end_caption(mut s, jobs); s.app.caption = ""; s.app.caption_meaning = "" }
+                            save(s.app)
+                        }
+                        .Touch { what } => touch(mut s, what)
+                        .Carry => carry(mut s)
+                        .SetAhead { on } => { s.app.ahead = on; save(s.app) }
+                        .OpenTargets => s.app.targets_open = !s.app.targets_open
+                        .SetTarget { choice } => {
+                            s.app.into = if choice >= 1 && choice <= bloodvox.models.TARGETS.len() { bloodvox.models.TARGETS[choice - 1].0.clone() } else { "" }
+                            s.app.targets_open = false
+                            save(s.app)
+                        }
+                        .SetCheck { on } => { s.app.check = on; s.app.check_note = ""; save(s.app) }
+                        .EditCheckUrl { change } => { let _ = s.app.check_url.apply_change(change); new_address(mut s) }
+                        .UseClaude => { s.app.check_url.set("https://api.anthropic.com/v1"); new_address(mut s) }
+                        .EditCheckModel { change } => { let _ = s.app.check_model.apply_change(change); s.app.check_note = ""; save(s.app) }
+                        .SetBrief { on } => { s.app.brief = on; s.app.check_note = ""; save(s.app) }
+                        .EditCheckKey { change } => { let _ = s.app.check_key.apply_change(change); s.app.check_note = "" }
+                        .SaveKey => if !s.app.check_key.value.trim().is_empty() { s.asks.push(.KeepKey { origin: bloodvox.proof.origin(s.app.check_url.value), key: s.app.check_key.value.trim().clone() }) }
+                        .DropKey => { s.asks.push(.DropKey { origin: bloodvox.proof.origin(s.app.check_url.value) }) }
+                        .TestCheck => {
+                            s.app.check_note = "Asking…"
+                            if !s.app.check_key.value.trim().is_empty() { s.asks.push(.KeepKey { origin: bloodvox.proof.origin(s.app.check_url.value), key: s.app.check_key.value.trim().clone() }) }
+                            s.asks.push(.Test { provider: s.provider(), into: bloodvox.models.target(s.app.into) ?? "English" })
+                        }
+                        .Choose { ix } => { s.keys.forgive(); choose(mut s, ix) }
+                        .CloseReview => { s.keys.forgive(); close_review(mut s) }
+                        .EditHeard { change } => { let _ = s.app.wrong.apply_change(change); s.app.fix_note = "" }
+                        .EditMeant { change } => { let _ = s.app.right.apply_change(change); s.app.fix_note = "" }
+                        .AddFix => {
+                            s.app.fix_note = bloodvox.corrections.add(mut s.app.corrections, s.app.wrong.value, s.app.right.value)
+                            if s.app.fix_note.is_empty() { s.app.wrong.set(""); s.app.right.set(""); save(s.app) }
+                        }
+                        .RemoveFix { ix } => { let _ = s.app.corrections.remove(ix) catch { _ => return }; save(s.app) }
+                        .TestServer => { s.app.server_note = "Asking…"; let _ = jobs.try_send(.Once(s.job(Vec.filled<f32>(16_000, 0.0), .Test))) }
+                        .Download { pack } => if s.app.downloading is .None { s.app.downloading = .Some(pack); s.app.received = 0; s.app.download_note = ""; let _ = wanted.try_send(.Get { pack }) }
+                        .StopDownload => { let _ = wanted.try_send(.Cancel) }
+                        .Remove { pack } => {
+                            std.sys.Fs.remove("${s.mine}/${bloodvox.models.PACKS[pack].file}") catch { _ => s.app.download_note = "Could not remove the pack." }
+                            s.app.installed = bloodvox.models.installed(s.built_in, s.mine)
+                            if bloodvox.models.pack_for(s.app.language) == .Some(pack) { s.app.language = "auto"; save(s.app) }
+                        }
+                        .Open { link } => show(bloodvox.app.address(link)) catch { _ => s.app.problem = "Could not open ${bloodvox.app.address(link)}" }
+                        .LookForUpdate => { s.app.update_note = "Asking GitHub…"; let _ = asked.try_send(true) }
+                        .SetUpdates { on } => { s.app.updates = on; s.app.update_note = ""; save(s.app) }
+                        .SetLive { on } => { s.app.live = on; save(s.app) }
+                        .SetCopy { on } => { s.app.copy = on; save(s.app) }
+                        .SetInsert { typed } => { s.app.insert = if typed { .Type } else { .Paste }; save(s.app) }
+                        .SetLook { light } => { s.app.look = if light { .Light } else { .Dark }; save(s.app) }
+                        .Ask => {
+                            bloodvox.mac.renew_accessibility() catch { _ => { let _ = bloodvox.mac.accessibility(true) } }
+                            s.app.problem = "Switch on Bloodvox in the list. If nothing changes, quit and reopen the app."
+                        }
+                        .CopyLast => { let _ = bloodvox.paste.copy(s.app.last) }
+                        .Change { feature } => { s.app.problem = ""; s.app.refused = ""; if s.keys.record(feature) { s.app.recording = .Some(feature) } }
+                        .KeepOld => { s.keys.cancel_recording(); s.app.recording = .None; s.app.refused = "" }
+                        .Clear { feature } => { s.keys.clear(feature); s.app.hotkeys = s.keys.hotkeys(); save(s.app) }
+                        .ResetShortcuts => { s.keys.reset(); s.app.hotkeys = s.keys.hotkeys(); save(s.app) }
+                        .MeetingStart => start_meeting(mut s, jobs)
+                        .MeetingPause => if s.app.meeting.status == .Live { stop_hearing(mut s, jobs); s.app.meeting.status = .Paused }
+                        .MeetingResume => if s.app.meeting.status == .Paused { if listen(mut s) { s.app.meeting.status = .Live } }
+                        .MeetingEnd => end_meeting(mut s, jobs)
+                        .ShowFiles => show_files() catch { _ => s.app.problem = "Could not open ${meetings_dir()}" }
+                    }
+                    let id = s.check_id
+                    latest.with { w => w.store(id, .Release) }
+                    for a in std.mem.take(mut s.asks) { let _ = asks.try_send(a.clone()) }
+                    for x in std.mem.take(mut s.says) { let _ = says.try_send(x.clone()) }
+                    for x in std.mem.take(mut s.drafts) { let _ = drafts.try_send(x.clone()) }
+                } },
+            ) {}
+            if s.app.meeting.status == .Live || s.app.meeting.status == .Paused { end_meeting(mut s, jobs) }
+            let _ = s.mic.finish()
+            std.sync.Channel.close(jobs)
+            std.sync.Channel.close(wanted)
+            std.sync.Channel.close(asked)
+            std.sync.Channel.close(asks)
+            std.sync.Channel.close(says)
+            std.sync.Channel.close(drafts)
+            let _ = std.tasks.Task.join(move worker)
+            let _ = std.tasks.Task.join(move getter)
+            let _ = std.tasks.Task.join(move watcher)
+            let _ = std.tasks.Task.join(move reader)
+            let _ = std.tasks.Task.join(move first)
+            let _ = std.tasks.Task.join(move second)
+            let _ = std.tasks.Task.join(move sketcher)
+            collect(mut s, done)
+            if !s.held.is_empty() { deliver(mut s, std.mem.take(mut s.held), "") }
+        }
+        0
+    }
+}

@@ -1,0 +1,64 @@
+namespace bloodvox
+
+priv fn proofread(asks: std.sync.Channel<Ask>, wanted: std.sync.Shared<std.sync.Atomic<u64>>, done: std.sync.Channel<Done>, bell: bloodvox.wake.Bell) needs { bloodvox.wake.Socket, std.sys.Process } {
+    while true {
+        let next = asks.recv() catch { _ => return }
+        let told: Done = match next {
+            .Check { id, provider, text, rules } => {
+                try {
+                    let review = provider.check(bloodvox.keychain.load(bloodvox.proof.origin(provider.url)), text, rules, || asks.is_closed() || wanted.with { w => w.load(.Acquire) } != id)?
+                    .Checked { id, review: move review, problem: "" }
+                } catch { bloodvox.proof.ProofError { what } => .Checked { id, review: bloodvox.proof.Review {}, problem: what } }
+            }
+            .Test { provider, into } => {
+                let key = bloodvox.keychain.load(bloodvox.proof.origin(provider.url))
+                let t0 = std.perf.now_ns()
+                try {
+                    let meant = provider.translate(key, if into == "Vietnamese" { SAMPLE_EN } else { SAMPLE }, [], into, .None, || asks.is_closed() || asks.len() > 0)?
+                    let t1 = std.perf.now_ns()
+                    let fixes = try {
+                        let review = provider.check(key, SAMPLE, [], || asks.is_closed() || asks.len() > 0)?
+                        if review.marks.is_empty() { "missed “com mít” in a test sentence; a larger model may do better" } else { "“${review.text()}”, ${(std.perf.now_ns() - t1) / 1_000_000} ms" }
+                    } catch { bloodvox.proof.ProofError { what } => what }
+                    .Tested { note: "Translation: “$meant”, ${(t1 - t0) / 1_000_000} ms. Corrections: $fixes" }
+                } catch { bloodvox.proof.ProofError { what } => .Tested { note: what } }
+            }
+            .FindKey { origin } => .HasKey { saved: !bloodvox.keychain.load(origin).is_empty(), origin }
+            .KeepKey { origin, key } => .HasKey { saved: bloodvox.keychain.save(origin, key), origin }
+            .DropKey { origin } => { bloodvox.keychain.remove(origin); .HasKey { saved: false, origin } }
+        }
+        let _ = done.try_send(move told)
+        bell.ring()
+    }
+}
+
+priv fn translate(says: std.sync.Channel<Say>, done: std.sync.Channel<Done>, bell: bloodvox.wake.Bell) needs { bloodvox.wake.Socket, std.sys.Process } {
+    while true {
+        let say = says.recv() catch { _ => return }
+        if says.is_closed() { return }
+        if say.early {
+            let text = say.provider.translate(bloodvox.keychain.load(bloodvox.proof.origin(say.provider.url)), say.text, say.before, say.into, .None, || says.is_closed()) catch { _ => "" }
+            let _ = done.try_send(.Foreseen { id: say.id, text: move text })
+            bell.ring()
+            continue
+        }
+        let told: Done = try {
+            .Said { id: say.id, line: say.line, text: say.provider.translate(bloodvox.keychain.load(bloodvox.proof.origin(say.provider.url)), say.text, say.before, say.into, .None, || says.is_closed())?, problem: "" }
+        } catch { bloodvox.proof.ProofError { what } => .Said { id: say.id, line: say.line, text: "", problem: what } }
+        let _ = done.try_send(move told)
+        bell.ring()
+    }
+}
+
+priv fn sketch(drafts: std.sync.Channel<Say>, done: std.sync.Channel<Done>, bell: bloodvox.wake.Bell) needs { bloodvox.wake.Socket, std.sys.Process } {
+    while true {
+        let say = drafts.recv() catch { _ => return }
+        if drafts.is_closed() { return }
+        let text = say.provider.translate(bloodvox.keychain.load(bloodvox.proof.origin(say.provider.url)), say.text, say.before, say.into, say.draft, || drafts.is_closed()) catch { _ => "" }
+        let _ = done.try_send(.Drafted { id: say.id, text: move text })
+        bell.ring()
+    }
+}
+
+const SAMPLE: str = "Tôi com mít code rồi pút lên GitHub."
+const SAMPLE_EN: str = "I committed the code and pushed it to GitHub."

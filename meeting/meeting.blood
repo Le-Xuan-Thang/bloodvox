@@ -1,0 +1,192 @@
+namespace bloodvox.meeting
+
+const RATE: u64 = 16_000
+const FRAME: u64 = 800
+const SPEECH: f32 = 0.012
+const PAUSE: u64 = 11_200
+const LONGEST: u64 = 320_000
+const ENOUGH: u64 = 112_000
+const BREATH: u64 = 4_800
+const LEAD: u64 = 4_800
+
+pub struct Passage { at: u64, pcm: Vec<f32> }
+
+pub struct Segmenter { priv buf: Vec<f32> = [], priv speaking: bool = false, priv quiet: u64 = 0, priv heard: u64 = 0, priv rest: Vec<f32> = []
+    brisk: bool = false
+}
+
+pub fn Segmenter.new() -> Segmenter { Segmenter {} }
+
+pub fn Segmenter.since(s: Segmenter, from: u64) -> Vec<f32> { if s.speaking && from < s.buf.len() { s.buf.slice(from, s.buf.len()) } else { [] } }
+
+pub fn Segmenter.is_resting(s: Segmenter) -> bool { s.speaking && s.quiet >= 4_000 }
+
+pub fn Segmenter.heard(s: Segmenter) -> u64 { s.heard + s.rest.len() }
+
+priv fn is_speech(frame: [f32]) -> bool {
+    let sum: f32 = 0.0
+    for x in frame { sum += x * x }
+    sum > SPEECH * SPEECH * frame.len().to_f32()
+}
+
+priv fn Segmenter.cut(mut s: Segmenter) -> Passage {
+    let pcm = std.mem.take(mut s.buf)
+    Passage { at: s.heard - pcm.len(), pcm: move pcm }
+}
+
+pub fn Segmenter.push(mut s: Segmenter, pcm: [f32]) -> Vec<Passage> {
+    let done: Vec<Passage> = []
+    for x in pcm { s.rest.push(x) }
+    let all = std.mem.take(mut s.rest)
+    let i: u64 = 0
+    while i + FRAME <= all.len() {
+        let frame = all[i..i + FRAME]
+        let loud = is_speech(frame)
+        for x in frame { s.buf.push(x) }
+        s.heard += FRAME
+        i += FRAME
+        if loud { s.speaking = true; s.quiet = 0 } else { s.quiet += FRAME }
+        if !s.speaking {
+            if s.buf.len() > LEAD { s.buf = s.buf.slice(s.buf.len() - LEAD, s.buf.len()) }
+            continue
+        }
+        if s.quiet >= (if s.brisk && s.buf.len() >= ENOUGH { BREATH } else { PAUSE }) { done.push(s.cut()); s.speaking = false } else if s.buf.len() >= LONGEST { done.push(s.cut()) }
+    }
+    for x in all[i..all.len()] { s.rest.push(x) }
+    move done
+}
+
+pub fn Segmenter.flush(mut s: Segmenter) -> Option<Passage> {
+    let spoken = s.speaking
+    s.speaking = false
+    s.quiet = 0
+    for x in std.mem.take(mut s.rest) { s.buf.push(x); s.heard += 1 }
+    let p = s.cut()
+    if spoken { .Some(move p) } else { .None }
+}
+
+@derive(Copy, Eq, Show) pub enum Status { Idle, Live, Paused, Ending, Ended }
+
+pub struct Line { at: u64, text: str, meaning: str = "", rough: bool = false, who: Option<u64> = .None, asked: bool = false }
+
+pub struct Meeting { status: Status = .Idle, name: str = "", lines: Vec<Line> = [], heard: u64 = 0, waiting: u64 = 0
+    letters: Vec<u64> = [] }
+
+pub fn Meeting.is_open(m: Meeting) -> bool { m.status == .Live || m.status == .Paused || m.status == .Ending }
+
+pub fn file_name(t: std.time.Timestamp) -> str {
+    let d = std.time.utc(t)
+    "meeting-${d.date}-${two(d.time.hour.to_u64())}${two(d.time.minute.to_u64())}${two(d.time.second.to_u64())}Z"
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+pub fn offset(samples: u64) -> str {
+    let s = samples / RATE
+    "${two(s / 3600)}:${two(s / 60 % 60)}:${two(s % 60)}"
+}
+
+pub fn Meeting.is_shared(m: Meeting) -> bool {
+    let first: u64 = 0
+    for l in m.letters { if first == 0 { first = l } else if l != 0 && l != first { return true } }
+    false
+}
+
+pub fn Meeting.speaker(m: Meeting, ix: u64) -> u64 {
+    let .Some(who) = m.lines[ix].who else { return 0 }
+    if who < m.letters.len() && m.is_shared() { m.letters[who] } else { 0 }
+}
+
+pub fn Meeting.add(mut m: Meeting, at: u64, text: str, who: Option<u64> = .None) -> bool {
+    if text.trim().is_empty() { return false }
+    m.lines.push(Line { at, text: text.trim().clone(), who })
+    true
+}
+
+pub fn Meeting.explain(mut m: Meeting, ix: u64, meaning: str) -> bool {
+    if ix >= m.lines.len() || meaning.trim().is_empty() { return false }
+    let same = bloodvox.corrections.plain(meaning) == bloodvox.corrections.plain(m.lines[ix].text)
+    m.lines[ix].meaning = if same { m.lines[ix].text.clone() } else { meaning.trim().clone() }
+    m.lines[ix].rough = false
+    m.lines[ix].asked = false
+    true
+}
+
+pub fn Meeting.sketch(mut m: Meeting, ix: u64, meaning: str) { if m.explain(ix, meaning) { m.lines[ix].rough = true; m.lines[ix].asked = true } }
+
+pub fn Meeting.is_translated(m: Meeting, ix: u64) -> bool { !m.lines[ix].rough && !m.lines[ix].meaning.is_empty() && m.lines[ix].meaning != m.lines[ix].text }
+
+pub fn Meeting.text(m: Meeting) -> str {
+    let out = ""
+    for i in 0..m.lines.len() {
+        let l = m.lines[i]
+        let who = m.speaker(i)
+        out.push("[${offset(l.at)}] ${if who == 0 { "" } else { "${bloodvox.speakers.letter(who)}: " }}${l.text}\n")
+        if m.is_translated(i) { out.push("           ${l.meaning}\n") }
+    }
+    move out
+}
+
+priv fn tone(samples: u64, level: f32) -> Vec<f32> { Vec.filled<f32>(samples, level) }
+
+test "silence ends a passage and the lead-in is kept" {
+    let s = Segmenter {}
+    assert s.push(tone(16_000, 0.0)).is_empty()
+    assert s.push(tone(16_000, 0.4)).is_empty()
+    let done = s.push(tone(16_000, 0.0))
+    assert done.len() == 1
+    assert done[0].at == 16_000 - LEAD
+    assert done[0].pcm.len() == LEAD + 16_000 + PAUSE
+    assert s.flush() is .None
+    assert s.heard() == 48_000
+}
+
+test "subtitles cut a long speech at a breath" {
+    for brisk in [false, true] {
+        let s = Segmenter { brisk }
+        assert s.push(tone(ENOUGH, 0.4)).is_empty() && s.since(ENOUGH - 10).len() == 10
+        assert s.push(tone(BREATH, 0.0)).len() == (if brisk { 1 } else { 0 })
+        assert s.since(0).is_empty() == brisk
+    }
+}
+
+test "uneven chunks give the same passage" {
+    let s = Segmenter {}
+    let got: u64 = 0
+    for _ in 0..100 { got += s.push(tone(333, 0.4)).len() }
+    let done = s.push(tone(PAUSE + FRAME, 0.0))
+    assert got == 0 && done.len() == 1 && done[0].at == 0
+}
+
+test "a monologue is cut, and nothing is lost" {
+    let s = Segmenter {}
+    let done = s.push(tone(LONGEST + 8_000, 0.4))
+    assert done.len() == 1 && done[0].pcm.len() == LONGEST
+    let .Some(tail) = s.flush() else { assert false; return }
+    assert tail.at == LONGEST && tail.pcm.len() == 8_000
+}
+
+test "the transcript says who speaks once there are two" {
+    let m = Meeting {}
+    let _ = m.add(0, "Hello", .Some(0))
+    m.letters = [1]
+    assert m.text() == "[00:00:00] Hello\n"
+    let _ = m.add(RATE, "Hi", .Some(1))
+    m.letters = [1, 2]
+    assert m.text() == "[00:00:00] A: Hello\n[00:00:01] B: Hi\n"
+    m.letters = [1, 1]
+    assert m.speaker(1) == 0
+}
+
+test "the transcript stamps recorded time" {
+    let m = Meeting {}
+    assert m.add(RATE * 83, " Xin chào ")
+    assert !m.add(RATE * 90, "  ")
+    assert m.text() == "[00:01:23] Xin chào\n"
+    m.sketch(0, "Hell")
+    assert m.lines[0].meaning == "Hell" && m.text() == "[00:01:23] Xin chào\n"
+    assert !m.explain(1, "Hello") && m.explain(0, "xin chào.") && m.lines[0].meaning == "Xin chào" && m.text() == "[00:01:23] Xin chào\n" && m.explain(0, "Hello\n")
+    assert m.text() == "[00:01:23] Xin chào\n           Hello\n"
+    assert offset(RATE * 360_000) == "100:00:00"
+    assert file_name(std.time.Timestamp { ns: 1_000_000_000 }) == "meeting-1970-01-01-000001Z"
+}

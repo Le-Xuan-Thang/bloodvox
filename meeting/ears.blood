@@ -1,0 +1,82 @@
+namespace bloodvox.ears
+
+@derive(Copy, Eq, Show) pub enum Source { Mic, Mac, Both }
+pub const SOURCES: [Source; 3] = [.Mic, .Mac, .Both]
+
+const SLACK: u64 = 8_000
+const DEAD: u64 = 160_000
+
+pub struct Mixer { priv a: Vec<f32> = [], priv b: Vec<f32> = [] }
+
+pub fn Mixer.push(mut m: Mixer, a: [f32], b: [f32], all: bool) -> Vec<f32> {
+    for x in a { m.a.push(x) }
+    for x in b { m.b.push(x) }
+    let short = std.num.min(m.a.len(), m.b.len())
+    let long = std.num.max(m.a.len(), m.b.len())
+    let n = if all { long } else if long > SLACK { std.num.max(short, long - SLACK) } else { short }
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let sum = (if i < m.a.len() { m.a[i] } else { 0.0 }) + (if i < m.b.len() { m.b[i] } else { 0.0 })
+        out.push(std.f32.max(-1.0, std.f32.min(1.0, sum)))
+    }
+    m.a = m.a.slice(std.num.min(n, m.a.len()), m.a.len())
+    m.b = m.b.slice(std.num.min(n, m.b.len()), m.b.len())
+    move out
+}
+
+pub struct Ears { priv mic: bloodvox.mic.Mic, priv mac: bloodvox.sound.Sound = bloodvox.sound.Sound.new(), priv mixer: Mixer = Mixer {}, priv mic_on: bool = false, priv dead: u64 = 0 }
+
+pub fn Ears.new(mic: bloodvox.mic.Mic) -> Ears { Ears { mic } }
+
+pub struct Deaf { mic: bool, mac: bool }
+
+pub fn Ears.open(mut e: Ears, source: Source) -> Deaf needs { bloodvox.mac.Sys, bloodvox.wake.Socket } {
+    e.mixer = Mixer {}
+    e.dead = 0
+    let no_mic = source != .Mac && !e.mic.start()
+    e.mic_on = source != .Mac && !no_mic
+    let no_mac = source != .Mic && !e.mac.start()
+    Deaf { mic: no_mic, mac: no_mac }
+}
+
+pub fn Ears.is_open(e: Ears) -> bool { e.mic_on || e.mac.is_open() }
+
+pub fn Ears.drain(mut e: Ears) -> Vec<f32> needs { bloodvox.mac.Sys, bloodvox.wake.Socket } { e.take(false) }
+
+priv fn Ears.take(mut e: Ears, all: bool) -> Vec<f32> needs { bloodvox.mac.Sys, bloodvox.wake.Socket } {
+    let mic = if !e.mic_on { Vec<f32>.new() } else if all { e.mic.finish() } else { e.mic.drain() }
+    if !e.mac.is_open() { return move mic }
+    let mac = e.mac.drain()
+    e.dead = silence(e.dead, mac)
+    if !e.mic_on { return move mac }
+    e.mixer.push(mic, mac, all)
+}
+
+pub fn Ears.close(mut e: Ears) -> Vec<f32> needs { bloodvox.mac.Sys, bloodvox.wake.Socket } {
+    let rest = e.take(true)
+    e.mic_on = false
+    e.mac.stop()
+    move rest
+}
+
+pub fn Ears.hears_nothing(e: Ears) -> bool { e.mac.is_open() && e.dead >= DEAD }
+
+priv fn silence(before: u64, pcm: [f32]) -> u64 {
+    let n = before
+    for x in pcm { if x == 0.0 { n += 1 } else { n = 0 } }
+    n
+}
+
+test "two sides add up, and a stalled one does not hold up the other" {
+    let m = Mixer {}
+    assert m.push(Vec.filled<f32>(100, 0.5), Vec.filled<f32>(60, 0.25), false).len() == 60
+    let out = m.push([], Vec.filled<f32>(40, 0.75), false)
+    assert out.len() == 40 && out[0] == 1.0
+    assert m.push(Vec.filled<f32>(SLACK + 50, 0.5), [], false).len() == 50
+    let rest = m.push([], Vec.filled<f32>(10, 0.25), true)
+    assert rest.len() == SLACK && rest[0] == 0.75 && rest[10] == 0.5
+}
+
+test "dead silence is exact zeros only" {
+    assert silence(5, [0.0, 0.0]) == 7 && silence(5, [0.1, 0.0]) == 1
+}

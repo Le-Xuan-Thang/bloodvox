@@ -1,0 +1,36 @@
+namespace bloodvox.keychain
+
+const SERVICE: str = "Bloodvox language model"
+
+pub fn is_key(key: str) -> bool {
+    if key.is_empty() { return false }
+    for i in 0..key.len() { let b = key.byte(i); if b <= 32 || b >= 127 || b == 34 || b == 39 || b == 92 { return false } }
+    true
+}
+
+pub fn load(origin: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/security")
+    for a in ["find-generic-password", "-s", SERVICE, "-a", origin.clone(), "-w"] { std.sys.arg(mut cmd, a) }
+    let out = std.sys.Process.run(cmd) catch { _ => return "" }
+    out.stdout.trim().clone()
+}
+
+pub fn save(origin: str, key: str) -> bool needs { std.sys.Process } {
+    if !is_key(key) || !is_key(origin) { return false }
+    let cmd = std.sys.command("/usr/bin/security")
+    std.sys.arg(mut cmd, "-i")
+    let child = std.sys.spawn_stdin(cmd) catch { _ => return false }
+    child.write_all(std.bytes.of_str("add-generic-password -U -s \"$SERVICE\" -a \"$origin\" -w \"$key\"\n")) catch { _ => {} }
+    let _ = child.close() catch { _ => return false }
+    load(origin) == key
+}
+
+pub fn remove(origin: str) needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/security")
+    for a in ["delete-generic-password", "-s", SERVICE, "-a", origin.clone()] { std.sys.arg(mut cmd, a) }
+    let _ = std.sys.Process.run(cmd) catch { _ => return }
+}
+
+test "only real keys are saved" {
+    assert is_key("sk-ant-api03-a_B-9") && !is_key("") && !is_key("a b") && !is_key("a\"b") && !is_key("khoá") && !is_key("a\nb")
+}

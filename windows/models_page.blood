@@ -1,0 +1,91 @@
+namespace bloodvox.app
+
+priv fn draw_model_link(ix: u64, a: App, pen: Pen, mut v: ui.View<Msg>) {
+    let ready = !a.check_url.value.trim().is_empty() && !a.check_model.value.trim().is_empty()
+    draw_row(ix, if ready { "Language model: ${beginning(a.check_model.value, 40)}" } else { "No language model yet" }, if ready { "The same one corrects dictations and translates meetings." } else { "Set it up once on the Models page. It corrects dictations and translates meetings." }, pen, mut v) { mut v =>
+        ui.kit.button(mut v, "models", if ready { "Change" } else { "Set up" }, ui.kit.ButtonStyle { size: .Sm, kind: if ready { .Secondary } else { .Primary } }, pen.theme, .Go(.Models))
+    }
+}
+
+priv fn draw_provider(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    v.text("provider-title", "Language model", pen.keys)
+    v.text("provider-about", "Optional. One model corrects dictations and translates meetings; each is turned on on its own page. Only text goes to it, never sound.", pen.muted)
+    v.col("provider", ui.Box { gap: 10.0, style: pen.group, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
+        v.row("where", ui.Box { align: .Center }) { mut v =>
+            v.col("grow", ui.Box {}) { mut v => v.text("url-label", "Address, with OpenAI's /v1/chat/completions", pen.muted) }
+            ui.kit.button(mut v, "claude", "Use Claude", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .UseClaude)
+        }
+        ui.kit.field(mut v, "url", "For example: http://127.0.0.1:8000/v1", a.check_url, pen.theme) { move c => Msg.EditCheckUrl { change: move c } }
+        v.text("model-label", "Model name", pen.muted)
+        ui.kit.field(mut v, "model", "The name your provider uses", a.check_model, pen.theme) { move c => Msg.EditCheckModel { change: move c } }
+        v.row("brief", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            v.col("grow", ui.Box {}) { mut v => v.text("about", "Thinking. Short is much faster with models that think before they answer. If the test reports an error, choose Normal.", pen.muted) }
+            ui.kit.segments(mut v, "pick", ["Normal", "Short"], if a.brief { 1 } else { 0 }, 150.0, pen.theme) { i => Msg.SetBrief(i == 1) }
+        }
+        if a.has_key {
+            v.row("key", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                v.col("grow", ui.Box {}) { mut v => v.text("saved", "The API key for this address is in your keychain.", pen.muted) }
+                ui.kit.button(mut v, "drop", "Remove key", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, pen.theme, .DropKey)
+            }
+        } else {
+            v.text("key-label", "API key, if it needs one. It is kept in your keychain.", pen.muted)
+            ui.kit.field(mut v, "key", "Paste the key and press Return", a.check_key, pen.theme) { move c => Msg.EditCheckKey { change: move c } }
+            v.on_key(.Enter, ui.Mods {}, .SaveKey)
+        }
+        v.row("try", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "test", "Test", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, pen.theme, .TestCheck)
+            v.col("grow", ui.Box {}) { mut v => v.text("note", a.check_note, pen.muted) }
+        }
+    }
+}
+
+priv fn draw_models(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    draw_heading("Models", "Everything Bloodvox uses to recognize, correct and translate.", pen, mut v)
+    v.text("speech-title", "Speech recognition", pen.keys)
+    v.col("engine", ui.Box { style: pen.group }) { mut v =>
+        draw_row(0, "Recognize speech with", if a.engine == .Server { "Every recording goes to the address below." } else { "TinyASR runs on this Mac and works offline." }, pen, mut v) { mut v =>
+            ui.kit.segments(mut v, "pick", ["This Mac", "My server"], if a.engine == .Server { 1 } else { 0 }, 200.0, pen.theme) { i => Msg.SetEngine(i == 1) }
+        }
+    }
+    if a.engine == .Server { draw_server(a, pen, mut v) }
+    draw_provider(a, pen, mut v)
+    if a.engine == .TinyAsr { draw_packs(a, pen, mut v) }
+}
+
+priv fn draw_server(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    v.col("server", ui.Box { gap: 10.0, style: pen.group, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
+        v.text("url-label", "Address", pen.muted)
+        ui.kit.field(mut v, "url", "http://127.0.0.1:8000/v1", a.server_url, pen.theme) { move c => Msg.EditUrl { change: move c } }
+        v.text("model-label", "Model name, if your server needs one", pen.muted)
+        ui.kit.field(mut v, "model", "whisper-1", a.server_model, pen.theme) { move c => Msg.EditModel { change: move c } }
+        v.row("try", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "test", "Test connection", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .TestServer)
+            v.col("grow", ui.Box {}) { mut v => v.text("note", a.server_note, pen.muted) }
+        }
+    }
+    v.text("which", "Works with any server that has OpenAI's /v1/audio/transcriptions, such as whisper.cpp, faster-whisper, vLLM or LocalAI. Run any model you like there.", pen.muted)
+}
+
+priv fn draw_packs(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    let note = if !a.download_note.is_empty() { a.download_note.clone() } else { "For speech recognition on this Mac. Each is downloaded once and then works offline." }
+    v.text("packs-title", "Language packs", pen.keys)
+    v.text("packs-note", note, pen.muted)
+    v.col("packs", ui.Box { style: pen.group }) { mut v =>
+        for i in 0..bloodvox.models.PACKS.len() {
+            let p = bloodvox.models.PACKS[i]
+            let have = i < a.installed.len() && a.installed[i]
+            let coming = a.downloading == .Some(i)
+            let help = if i < bloodvox.models.BUILT_IN { "Included" } else if coming { "${a.received / 1_000_000} of ${p.mb} MB" } else if have { "Installed" } else { "${p.mb} MB" }
+            draw_row(i, p.names, help, pen, mut v) { mut v =>
+                if coming {
+                    ui.kit.progress_bar(mut v, "bar", a.received.to_f32() / (p.mb * 1_000_000).to_f32(), 90.0, pen.theme)
+                    ui.kit.button(mut v, "stop", "Cancel", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .StopDownload)
+                } else if have && i >= bloodvox.models.BUILT_IN {
+                    ui.kit.button(mut v, "remove", "Remove", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, pen.theme, .Remove(i))
+                } else if !have {
+                    ui.kit.button(mut v, "get", "Download", ui.kit.ButtonStyle { size: .Sm, disabled: a.downloading is .Some(_) }, pen.theme, .Download(i))
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,47 @@
+namespace bloodvox
+
+const NOT_TRANSLATED: str = "Not translated."
+pub fn State.into(s: State) -> Option<str> { if s.app.into == s.app.language { .None } else { bloodvox.models.target(s.app.into) } }
+
+pub fn State.before(s: State, line: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in line - std.num.min(line, CONTEXT)..line { out.push(s.app.meeting.lines[i].text.clone()) }
+    move out
+}
+
+priv fn ask_meaning(mut s: State, line: u64) {
+    let .Some(into) = s.into() else { return }
+    s.app.meeting.lines[line].asked = true
+    s.says.push(Say { id: s.meeting_id, line, provider: s.provider(), text: s.app.meeting.lines[line].text.clone(), before: s.before(line), into })
+}
+
+priv fn understand(mut s: State, line: u64, alone: bool) needs { std.sys.Env, std.sys.Fs } {
+    if s.early.caption != 0 && s.early.caption == s.last_caption && bloodvox.corrections.plain(s.early.source) == bloodvox.corrections.plain(s.app.meeting.lines[line].text) {
+        if !s.early.meaning.is_empty() { if s.app.meeting.explain(line, s.early.meaning) { write_down(mut s) }; return }
+        if s.early.busy { s.early.line = .Some(line); s.app.meeting.lines[line].asked = true } else { ask_meaning(mut s, line) }
+    } else { ask_meaning(mut s, line) }
+    if alone && s.draft.caption != 0 && s.draft.caption == s.last_caption { s.app.meeting.sketch(line, s.draft.meaning) }
+}
+
+const AHEAD: u64 = 4
+
+priv fn look_ahead(mut s: State) {
+    if !s.app.ahead || s.caption == 0 || !s.caption_said || s.early.line is .Some(_) { return }
+    let .Some(into) = s.into() else { return }
+    let before = s.before(s.app.meeting.lines.len())
+    if s.cutter.is_resting() {
+        if s.early.caption == s.caption && bloodvox.corrections.plain(s.early.source) == bloodvox.corrections.plain(s.app.caption) { return }
+        s.early = Early { id: s.early.id + 1, caption: s.caption, source: s.app.caption.clone(), busy: true }
+        s.says.push(Say { id: s.early.id, line: 0, provider: s.provider(), text: s.app.caption.clone(), before: move before, into, early: true })
+        return
+    }
+    let same = s.draft.caption == s.caption
+    if same && s.draft.busy { return }
+    let had = if same { bloodvox.proof.words_of(s.draft.source).len() } else { 0 }
+    if bloodvox.proof.words_of(s.app.caption).len() < had + AHEAD { return }
+    let so_far = if same { s.draft.meaning.clone() } else { "" }
+    s.draft = Draft { caption: s.caption, source: s.app.caption.clone(), meaning: so_far.clone(), busy: true }
+    s.drafts.push(Say { id: s.caption, line: 0, provider: s.provider(), text: s.app.caption.clone(), before: move before, into, draft: .Some(so_far) })
+}
+
+const CONTEXT: u64 = 2

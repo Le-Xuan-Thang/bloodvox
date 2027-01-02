@@ -1,5 +1,3 @@
-/// `modeltest MINE CODE URL WAV`: downloads the pack for CODE into the folder MINE, loads it, then
-/// sends WAV to the server at URL. Needs the network and a running server, so it is not a unit test.
 namespace bloodvox.tools.modeltest
 
 pub fn main() -> u8 {

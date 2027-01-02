@@ -1,0 +1,72 @@
+namespace bloodvox.app
+
+const SHOWN: u64 = 40
+
+priv fn draw_meeting(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    let m = a.meeting
+    let time = bloodvox.meeting.offset(m.heard)
+    let title = match m.status { .Idle => "Meeting", .Live => "Recording  $time", .Paused => "Paused  $time", .Ending => "Finishing…", .Ended => "Meeting ended  $time" }
+    let words = if !a.problem.is_empty() { a.problem.clone() } else if a.mac_silent { "No sound from this Mac yet. If something is playing, allow Bloodvox under Screen & System Audio Recording, then quit and reopen it." } else {
+        match m.status {
+            .Idle => "Writes down a long conversation until you end it. The sound is never saved, only the text."
+            _ => if m.lines.is_empty() { "The transcript is saved after every sentence." } else { "Saved as ${m.name}.txt" }
+        }
+    }
+    draw_heading(title, words, pen, mut v)
+    v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+        match m.status {
+            .Live => {
+                ui.kit.button(mut v, "pause", "Pause", ui.kit.ButtonStyle {}, pen.theme, .MeetingPause)
+                ui.kit.button(mut v, "end", "End meeting", ui.kit.ButtonStyle { kind: .Primary }, pen.theme, .MeetingEnd)
+            }
+            .Paused => {
+                ui.kit.button(mut v, "resume", "Resume", ui.kit.ButtonStyle {}, pen.theme, .MeetingResume)
+                ui.kit.button(mut v, "end", "End meeting", ui.kit.ButtonStyle { kind: .Primary }, pen.theme, .MeetingEnd)
+            }
+            .Ending => {}
+            _ => ui.kit.button(mut v, "start", "Start meeting", ui.kit.ButtonStyle { kind: .Primary, disabled: a.phase != .Ready && a.phase != .NeedsPermission }, pen.theme, .MeetingStart)
+        }
+        if m.status != .Live { ui.kit.button(mut v, "files", "Show files", ui.kit.ButtonStyle {}, pen.theme, .ShowFiles) }
+        if a.mac_silent { ui.kit.button(mut v, "allow", "Open System Settings", ui.kit.ButtonStyle {}, pen.theme, .Open(.MacSound)) }
+    }
+    draw_hearing(a, pen, mut v)
+    if m.lines.is_empty() { return }
+    v.col("transcript", ui.Box { gap: 12.0, style: pen.group, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
+        v.text("order", if m.lines.len() > SHOWN { "Newest first. Earlier passages are in the file." } else { "Newest first" }, pen.muted)
+        for i in 0..std.num.min(m.lines.len(), SHOWN) {
+            let at = m.lines.len() - 1 - i
+            v.col_ix(at, ui.Box { gap: 2.0 }) { mut v =>
+                let who = m.speaker(at)
+                v.text("at", "${bloodvox.meeting.offset(m.lines[at].at)}${if who == 0 { "" } else { "  ${bloodvox.speakers.letter(who)}" }}", pen.muted)
+                v.text("text", m.lines[at].text, pen.body)
+                if m.is_translated(at) { v.text("meaning", m.lines[at].meaning, pen.muted) }
+            }
+        }
+    }
+}
+
+priv fn draw_hearing(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    let names: Vec<str> = ["No translation"]
+    let at: u64 = 0
+    for (code, name) in bloodvox.models.TARGETS { names.push(name.clone()); if code == a.into { at = names.len() - 1 } }
+    v.col("hearing", ui.Box { style: pen.group }) { mut v =>
+        let what = match a.source { .Mic => "People in the room.", .Mac => "Online meetings, videos and anything else this Mac plays.", .Both => "You and the people in an online meeting. Headphones give the clearest words." }
+        draw_row(0, "Listen to", what, pen, mut v) { mut v =>
+            ui.kit.segments(mut v, "pick", ["Microphone", "This Mac", "Both"], match a.source { .Mic => 0, .Mac => 1, .Both => 2 }, 260.0, pen.theme) { i => Msg.SetSource(bloodvox.ears.SOURCES[std.num.min(i, 2)]) }
+        }
+        draw_row(1, "Subtitles", "Over every app, also in full screen. Drag the top of the frame to move it, and any edge or corner to resize it.", pen, mut v) { mut v =>
+            ui.kit.segments(mut v, "pick", ["Off", "Bottom", "Top"], match a.subtitles { .Off => 0, .Bottom => 1, .Top => 2 }, 200.0, pen.theme) { i => Msg.SetSubtitles(bloodvox.settings.SUBTITLES[std.num.min(i, 2)]) }
+        }
+        draw_row(2, "Translate into", if a.into.is_empty() { "Uses your language model." } else { "The text of the meeting goes to your language model. The sound does not." }, pen, mut v) { mut v =>
+            v.col("pick", ui.Box { w: .Fixed(190.0) }) { mut v =>
+                ui.kit.select(mut v, "list", "Translate into", names, .Some(at), a.targets_open, pen.theme, .OpenTargets) { i => Msg.SetTarget(i) }
+            }
+        }
+        if !a.into.is_empty() {
+            draw_row(3, "Show the translation", if a.ahead { "It follows the speaker and corrects itself. Asks your language model several times for each sentence." } else { "After each sentence, with one question to your language model." }, pen, mut v) { mut v =>
+                ui.kit.segments(mut v, "pick", ["At pauses", "While speaking"], if a.ahead { 1 } else { 0 }, 220.0, pen.theme) { i => Msg.SetAhead(i == 1) }
+            }
+            draw_model_link(4, a, pen, mut v)
+        }
+    }
+}

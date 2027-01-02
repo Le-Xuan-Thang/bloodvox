@@ -1,0 +1,113 @@
+namespace bloodvox.app
+
+const REVIEW_W: f32 = 540.0
+const REVIEW_PAD: f32 = 18.0
+const AROUND: u64 = 7
+
+priv fn shade(s: bloodvox.proof.Sure) -> ui.Color {
+    match s { .High => ui.Color.from_rgb(0x34c77b, 1.0), .Medium => ui.Color.from_rgb(0xf2b33d, 1.0), .Low => ui.Color.from_rgb(0xff5c5c, 1.0) }
+}
+
+priv fn verdict(m: bloodvox.proof.Mark) -> str {
+    match m.sure {
+        .High => if m.used { "Fixed" } else { "Kept as heard" }
+        .Medium => if m.used { "Fixed" } else { "Maybe" }
+        .Low => if m.used { "Fixed" } else { "Looks wrong" }
+    }
+}
+
+struct Bit { text: str, mark: Option<u64> }
+
+priv fn bits(r: bloodvox.proof.Review) -> Vec<Bit> {
+    let out: Vec<Bit> = []
+    let pieces = r.pieces()
+    for i in 0..pieces.len() {
+        if pieces[i].mark is .Some(_) { out.push(Bit { text: pieces[i].text.clone(), mark: pieces[i].mark }); continue }
+        let words = pieces[i].text.split(" ")
+        let head = if i == 0 { 0 } else { AROUND }
+        let tail = if i + 1 == pieces.len() { 0 } else { AROUND }
+        let short = words.len() > head + tail + 4
+        for k in 0..words.len() {
+            if short && k >= head && k + tail < words.len() {
+                if k == head { out.push(Bit { text: "…", mark: .None }) }
+                continue
+            }
+            out.push(Bit { text: words[k].clone(), mark: .None })
+        }
+    }
+    move out
+}
+
+priv fn draw_review(a: App, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let font = ui.Font { size_pt: 14.0 }
+    let panel = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 14.0, pad: ui.Insets.all(REVIEW_PAD) })
+    let plain = v.style(ui.Style { color: .Some(t.text), font })
+    let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font { size_pt: 12.0 } })
+    let space = v.measure_text("a b", font) - v.measure_text("ab", font)
+    let bits = bits(a.review)
+    v.scroll("review", ui.Box { h: .Fill, gap: 12.0, style: panel }) { mut v =>
+        v.row("top", ui.Box { align: .Center }) { mut v =>
+            v.col("grow", ui.Box {}) { mut v => v.text("title", if a.review.has_doubt() { "Check the marked words" } else { "Misheard words fixed" }, muted) }
+            ui.kit.button(mut v, "close", "Done", ui.kit.ButtonStyle { size: .Sm }, .Dark, .CloseReview)
+        }
+        v.col("text", ui.Box { gap: 5.0 }) { mut v =>
+            let room = REVIEW_W - 2.0 * REVIEW_PAD - 8.0
+            let from: u64 = 0
+            while from < bits.len() {
+                let to = from
+                let used: f32 = 0.0
+                while to < bits.len() {
+                    let w = v.measure_text(bits[to].text, font) + (if bits[to].mark is .Some(_) { 8.0 } else { 0.0 })
+                    if to > from && used + w > room { break }
+                    used += w + space
+                    to += 1
+                }
+                v.row_ix(from, ui.Box { gap: space }) { mut v =>
+                    let k = from
+                    while k < to {
+                        let .Some(ix) = bits[k].mark else {
+                            let run = bits[k].text.clone()
+                            let first = k
+                            k += 1
+                            while k < to && bits[k].mark is .None { run.push(" "); run.push(bits[k].text); k += 1 }
+                            v.col_ix(first, ui.Box { w: .Hug }) { mut v => v.text("run", run, plain) }
+                            continue
+                        }
+                        let m = a.review.marks[ix]
+                        let ink = shade(m.sure)
+                        let back = v.style(ui.Style { bg: .Some(ink.with_alpha(0.2)), radius: 3.0 })
+                        let word = v.style(ui.Style { color: .Some(t.text), font, pad: ui.Insets.xy(4.0, 0.0) })
+                        let line = v.style(ui.Style { bg: .Some(ink) })
+                        v.col_ix(k, ui.Box { w: .Hug, style: back }) { mut v =>
+                            v.text("word", bits[k].text, word)
+                            v.rect("line", ui.Box { h: .Fixed(2.0), style: line })
+                        }
+                        k += 1
+                    }
+                }
+                from = to
+            }
+        }
+        if !a.review_note.is_empty() { v.text("note", a.review_note, muted) }
+        v.col("marks", ui.Box { gap: 6.0 }) { mut v =>
+            for i in 0..a.review.marks.len() {
+                let m = a.review.marks[i]
+                let tag = v.style(ui.Style { color: .Some(shade(m.sure)), font: ui.Font { size_pt: 12.0 } })
+                v.row_ix(i, ui.Box { gap: 10.0, align: .Center, min_h: 28.0 }) { mut v =>
+                    v.col("tag", ui.Box { w: .Fixed(90.0) }) { mut v => v.text("verdict", verdict(m), tag) }
+                    v.col("grow", ui.Box {}) { mut v => v.text("change", if m.right.is_empty() { a.review.wrong(i) } else { "${a.review.wrong(i)}  →  ${m.right}" }, plain) }
+                    if !m.right.is_empty() { ui.kit.button(mut v, "use", if m.used { "Undo" } else { "Use" }, ui.kit.ButtonStyle { size: .Sm, kind: if m.used { .Ghost } else { .Primary } }, .Dark, .Choose(i)) }
+                }
+            }
+        }
+    }
+}
+
+pub fn App.review_h(a: App) -> f32 {
+    let chars: u64 = 0
+    for b in bits(a.review) { chars += length(b.text) + 1 }
+    let lines = (chars / 62 + 1).to_f32()
+    let note = if a.review_note.is_empty() { 0.0 } else { 44.0 }
+    std.f32.min(440.0, 2.0 * REVIEW_PAD + 28.0 + 24.0 + lines * 25.0 + a.review.marks.len().to_f32() * 34.0 + note)
+}

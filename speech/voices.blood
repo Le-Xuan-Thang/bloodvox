@@ -1,0 +1,211 @@
+namespace bloodvox.voices
+
+shareable extern service Ml {
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn pool_end(p: u64) = "objc_autoreleasePoolPop"
+    fn text(alloc: u64, text: std.ffi.CStr, encoding: u32) -> Option<bloodvox.mac.Ref> = "CFStringCreateWithCString"
+    fn release(r: bloodvox.mac.Ref) = "CFRelease"
+    fn keep(r: bloodvox.mac.Ref) -> bloodvox.mac.Ref = "CFRetain"
+    fn put(into: u64, @ptr from: [f32], bytes: u64) -> u64 = "memcpy"
+    fn get(@ptr mut into: [f32], from: u64, bytes: u64) -> u64 = "memcpy"
+    @objc_class("NSURL") fn url_class() -> bloodvox.mac.Class
+    @objc("fileURLWithPath:isDirectory:") fn url(c: bloodvox.mac.Class, path: bloodvox.mac.Ref, is_folder: bool) -> bloodvox.mac.Ref
+    @objc_class("NSNumber") fn number_class() -> bloodvox.mac.Class
+    @objc("numberWithInteger:") fn number(c: bloodvox.mac.Class, n: i64) -> bloodvox.mac.Ref
+    @objc_class("NSMutableArray") fn list_class() -> bloodvox.mac.Class
+    @objc("array") fn list(c: bloodvox.mac.Class) -> bloodvox.mac.Ref
+    @objc("addObject:") fn add(list: bloodvox.mac.Ref, x: bloodvox.mac.Ref)
+    @objc_class("NSMutableDictionary") fn map_class() -> bloodvox.mac.Class
+    @objc("dictionary") fn map(c: bloodvox.mac.Class) -> bloodvox.mac.Ref
+    @objc("setObject:forKey:") fn set(map: bloodvox.mac.Ref, x: bloodvox.mac.Ref, key: bloodvox.mac.Ref)
+    @objc("alloc") fn alloc(c: bloodvox.mac.Class) -> bloodvox.mac.Ref
+    @objc("new") fn make(c: bloodvox.mac.Class) -> bloodvox.mac.Ref
+    @objc_class("MLModelConfiguration") fn config_class() -> bloodvox.mac.Class
+    @objc("setComputeUnits:") fn set_units(config: bloodvox.mac.Ref, units: i64)
+    @objc_class("MLModel") fn model_class() -> bloodvox.mac.Class
+    @objc("modelWithContentsOfURL:configuration:error:") fn model(c: bloodvox.mac.Class, url: bloodvox.mac.Ref, config: bloodvox.mac.Ref, error: u64) -> Option<bloodvox.mac.Ref>
+    @objc_class("MLMultiArray") fn array_class() -> bloodvox.mac.Class
+    @objc("initWithShape:dataType:error:") fn array(r: bloodvox.mac.Ref, shape: bloodvox.mac.Ref, kind: i64, error: u64) -> Option<bloodvox.mac.Ref>
+    @objc("dataPointer") fn data(array: bloodvox.mac.Ref) -> u64
+    @objc("count") fn count(array: bloodvox.mac.Ref) -> i64
+    @objc("dataType") fn kind(array: bloodvox.mac.Ref) -> i64
+    @objc_class("MLFeatureValue") fn value_class() -> bloodvox.mac.Class
+    @objc("featureValueWithMultiArray:") fn value(c: bloodvox.mac.Class, array: bloodvox.mac.Ref) -> bloodvox.mac.Ref
+    @objc_class("MLDictionaryFeatureProvider") fn features_class() -> bloodvox.mac.Class
+    @objc("initWithDictionary:error:") fn features(r: bloodvox.mac.Ref, map: bloodvox.mac.Ref, error: u64) -> Option<bloodvox.mac.Ref>
+    @objc("predictionFromFeatures:error:") fn predict(model: bloodvox.mac.Ref, features: bloodvox.mac.Ref, error: u64) -> Option<bloodvox.mac.Ref>
+    @objc("featureValueForName:") fn output(features: bloodvox.mac.Ref, name: bloodvox.mac.Ref) -> Option<bloodvox.mac.Ref>
+    @objc("multiArrayValue") fn array_of(value: bloodvox.mac.Ref) -> Option<bloodvox.mac.Ref>
+}
+
+const WINDOW: u64 = 160_000
+const STEPS: u64 = 589
+const STEP: f32 = 271.6469
+const LEAST: u64 = 25
+const PRINT: u64 = 256
+const FLOAT: i64 = 65_568
+const NEURAL: i64 = 3
+const UTF8: u32 = 0x0800_0100
+
+struct Net { split: bloodvox.mac.Ref, sound: bloodvox.mac.Ref, voice: bloodvox.mac.Ref }
+
+pub struct Voices { priv net: Option<Net> = .None, priv speakers: bloodvox.speakers.Speakers = bloodvox.speakers.Speakers.new()
+    priv past: Vec<f32> = [] }
+
+priv fn string(s: str) -> Option<bloodvox.mac.Ref> needs { Ml } {
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(s) catch { _ => return .None }
+        Ml.text(0, c, UTF8)
+    }
+}
+
+priv fn open_model(path: str) -> Option<bloodvox.mac.Ref> needs { Ml } {
+    let .Some(name) = string(path) else { return .None }
+    defer Ml.release(name)
+    let config = Ml.make(Ml.config_class())
+    defer Ml.release(config)
+    Ml.set_units(config, NEURAL)
+    let .Some(m) = Ml.model(Ml.model_class(), Ml.url(Ml.url_class(), name, true), config, 0) else { return .None }
+    .Some(Ml.keep(m))
+}
+
+pub fn Voices.new() -> Voices { Voices {} }
+
+pub fn Voices.begin(mut v: Voices, dir: str) needs { Ml, std.sys.Fs } {
+    v.speakers = bloodvox.speakers.Speakers.new()
+    v.past = []
+    if v.net is .Some(_) || !(std.sys.Fs.exists("$dir/voices/Embedding.mlmodelc") ?? false) { return }
+    let pool = Ml.pool()
+    defer Ml.pool_end(pool)
+    let .Some(split) = open_model("$dir/voices/Segmentation.mlmodelc") else { return }
+    let .Some(sound) = open_model("$dir/voices/FBank.mlmodelc") else { Ml.release(split); return }
+    let .Some(voice) = open_model("$dir/voices/Embedding.mlmodelc") else { Ml.release(split); Ml.release(sound); return }
+    v.net = .Some(Net { split, sound, voice })
+}
+
+pub fn Voices.is_on(v: Voices) -> bool { v.net is .Some(_) }
+
+pub fn Voices.close(mut v: Voices) needs { Ml } {
+    if v.net is .Some(n) { Ml.release(n.split); Ml.release(n.sound); Ml.release(n.voice) }
+    v.net = .None
+}
+
+priv fn input(shape: [i64], from: [f32]) -> Option<bloodvox.mac.Ref> needs { Ml } {
+    let sizes = Ml.list(Ml.list_class())
+    for n in shape { Ml.add(sizes, Ml.number(Ml.number_class(), n)) }
+    let .Some(a) = Ml.array(Ml.alloc(Ml.array_class()), sizes, FLOAT, 0) else { return .None }
+    let all: Vec<f32> = Vec.with_capacity(Ml.count(a).to_u64())
+    for i in 0..Ml.count(a).to_u64() { all.push(if i < from.len() { from[i] } else { 0.0 }) }
+    let _ = Ml.put(Ml.data(a), all, all.len() * 4)
+    .Some(a)
+}
+
+priv fn run(model: bloodvox.mac.Ref, inputs: [(str, bloodvox.mac.Ref)], output: str) -> Option<bloodvox.mac.Ref> needs { Ml } {
+    let map = Ml.map(Ml.map_class())
+    for (name, array) in inputs {
+        let .Some(key) = string(name) else { return .None }
+        defer Ml.release(key)
+        Ml.set(map, Ml.value(Ml.value_class(), array), key)
+    }
+    let .Some(features) = Ml.features(Ml.alloc(Ml.features_class()), map, 0) else { return .None }
+    defer Ml.release(features)
+    let .Some(got) = Ml.predict(model, features, 0) else { return .None }
+    let .Some(key) = string(output) else { return .None }
+    defer Ml.release(key)
+    let .Some(value) = Ml.output(got, key) else { return .None }
+    Ml.array_of(value)
+}
+
+priv fn numbers(a: bloodvox.mac.Ref, n: u64) -> Option<Vec<f32>> needs { Ml } {
+    if Ml.kind(a) != FLOAT || Ml.count(a).to_u64() != n { return .None }
+    let out = Vec.filled<f32>(n, 0.0)
+    let _ = Ml.get(mut out, Ml.data(a), n * 4)
+    .Some(move out)
+}
+
+struct Heard { steps: Vec<Option<u64>>, prints: Vec<bloodvox.speakers.Print> }
+
+priv fn person(class: u64) -> Option<u64> { match class { 1 => .Some(0), 2 => .Some(1), 3 => .Some(2), 4 => .Some(0), 5 => .Some(0), 6 => .Some(1), _ => .None } }
+
+priv fn Net.hear(n: Net, pcm: [f32], from: u64) -> Option<Heard> needs { Ml } {
+    let pool = Ml.pool()
+    defer Ml.pool_end(pool)
+    let .Some(sound) = input([1, 1, WINDOW.to_i64()], pcm) else { return .None }
+    defer Ml.release(sound)
+    let .Some(raw) = run(n.split, [("audio", sound)], "log_probs") else { return .None }
+    let .Some(p) = numbers(raw, STEPS * 7) else { return .None }
+    let (first, end) = ((from.to_f32() / STEP).to_u64(), std.num.min((pcm.len().to_f32() / STEP).to_u64() + 1, STEPS))
+    let classes: Vec<u64> = []
+    for i in first..end {
+        let best: u64 = 0
+        for c in 1..7u64 { if p[i * 7 + c] > p[i * 7 + best] { best = c } }
+        classes.push(best)
+    }
+    let found: Vec<(u64, u64)> = []
+    for who in 0..3u64 {
+        let alone: u64 = 0
+        for c in classes { if c == who + 1 { alone += 1 } }
+        if alone < LEAST { continue }
+        found.push((who, alone))
+        let at = found.len() - 1
+        while at > 0 && found[at - 1].1 < alone { found[at] = found[at - 1]; at -= 1 }
+        found[at] = (who, alone)
+    }
+    let heard = Heard { steps: [], prints: [] }
+    if !found.is_empty() {
+        let .Some(bands) = run(n.sound, [("audio", sound)], "fbank_features") else { return .None }
+        for (who, alone) in found {
+            let mask = Vec.filled<f32>(STEPS, 0.0)
+            for i in 0..classes.len() { if classes[i] == who + 1 { mask[first + i] = 1.0 } }
+            let .Some(weights) = input([1, STEPS.to_i64()], mask) else { return .None }
+            defer Ml.release(weights)
+            let .Some(out) = run(n.voice, [("fbank_features", bands), ("weights", weights)], "embedding") else { return .None }
+            let .Some(voice) = numbers(out, PRINT) else { return .None }
+            heard.prints.push(bloodvox.speakers.Print { seconds: alone.to_f32() * STEP / 16000.0, voice: move voice })
+        }
+    }
+    for c in classes {
+        let at: Option<u64> = .None
+        for i in 0..found.len() { if person(c) == .Some(found[i].0) || (at is .None && c == 6 && found[i].0 == 2) || (at is .None && (c == 4 && found[i].0 == 1 || c == 5 && found[i].0 == 2)) { at = .Some(i) } }
+        heard.steps.push(at)
+    }
+    .Some(move heard)
+}
+
+priv fn window(before: [f32], pcm: [f32], new: u64) -> (Vec<f32>, u64) {
+    let out: Vec<f32> = Vec.with_capacity(WINDOW)
+    let here = std.num.min(pcm.len(), WINDOW)
+    let there = std.num.min(before.len(), WINDOW - here)
+    for x in before[before.len() - there..before.len()] { out.push(x) }
+    for x in pcm[pcm.len() - here..pcm.len()] { out.push(x) }
+    let at = out.len() - std.num.min(new, out.len())
+    (move out, at)
+}
+
+pub fn Voices.split(mut v: Voices, pcm: [f32]) -> Vec<bloodvox.speakers.Turn> needs { Ml } {
+    let whole: Vec<bloodvox.speakers.Turn> = [bloodvox.speakers.Turn { from: 0, to: pcm.len(), who: .None }]
+    let .Some(net) = v.net else { return move whole }
+    let who: Vec<Option<u64>> = []
+    let at: u64 = 0
+    while at < pcm.len() {
+        let end = std.num.min(at + WINDOW, pcm.len())
+        let (sound, from) = window(v.past, pcm[0..end], end - at)
+        at = end
+        let .Some(heard) = net.hear(sound, from) else { return move whole }
+        let people = v.speakers.meet(heard.prints)
+        for s in heard.steps { who.push(if s is .Some(i) { .Some(people[i]) } else { .None }) }
+    }
+    let (past, _) = window(v.past, pcm, 0)
+    v.past = move past
+    if who.is_empty() { return move whole }
+    bloodvox.speakers.turns(who, pcm.len().to_f32() / who.len().to_f32(), pcm.len())
+}
+
+pub fn Voices.speaking(v: Voices, pcm: [f32]) -> u64 needs { Ml } {
+    let .Some(net) = v.net else { return 0 }
+    let (sound, from) = window(v.past, pcm, pcm.len())
+    let .Some(heard) = net.hear(sound, from) else { return 0 }
+    if heard.prints.len() == 1 { v.speakers.guess(heard.prints[0]) } else { 0 }
+}
+
+pub fn Voices.table(v: Voices) -> Vec<u64> { v.speakers.table() }

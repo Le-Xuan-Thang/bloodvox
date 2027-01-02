@@ -1,0 +1,24 @@
+namespace bloodvox.app
+
+priv fn draw_pill(a: App, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let pill = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 26.0, pad: ui.Insets.xy(20.0, 0.0) })
+    let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt: 15.0 } })
+    let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font { size_pt: 12.0 } })
+    let bar = v.style(ui.Style { bg: .Some(t.accent), radius: 2.0 })
+    v.row("pill", ui.Box { h: .Fill, gap: 14.0, align: .Center, style: pill }) { mut v =>
+        v.row("bars", ui.Box { w: .Fixed(32.0), h: .Fixed(28.0), gap: 3.0, align: .Center }) { mut v =>
+            let shape: [f32; 5] = [0.5, 0.8, 1.0, 0.8, 0.5]
+            for i in 0..5u64 {
+                let h = 4.0 + 24.0 * shape[i] * a.level
+                v.col_ix(i, ui.Box { w: .Fixed(4.0), h: .Fixed(h), style: bar }) { mut _v => }
+            }
+        }
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("headline", if a.phase == .Listening { "Listening  ${clock(a.seconds)}" } else { a.headline() }, title)
+            v.text("hint", if a.heard.is_empty() { a.hint() } else { ending(a.heard, 58) }, muted)
+        }
+    }
+}
+
+pub fn App.pill_w(a: App) -> f32 { if a.heard.is_empty() { 300.0 } else { 460.0 } }

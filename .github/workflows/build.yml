@@ -48,16 +48,13 @@ jobs:
       - name: Bundle
         run: |
           scripts/bundle.sh
-          codesign --verify --strict build/Bloodvox.app
-          version=$(plutil -extract CFBundleShortVersionString raw build/Bloodvox.app/Contents/Info.plist)
-          ditto -c -k --keepParent build/Bloodvox.app "Bloodvox-$version.zip"
-          shasum -a 256 "Bloodvox-$version.zip" | tee SHA256SUMS.txt
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+          scripts/dmg.sh
+          shasum -a 256 Bloodvox-*.dmg | tee SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: Bloodvox-macos-arm64
           path: |
-            Bloodvox-*.zip
+            Bloodvox-*.dmg
             SHA256SUMS.txt
           compression-level: 0
           if-no-files-found: error
@@ -80,6 +77,6 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           version=${TAG#v}
-          test -f "Bloodvox-$version.zip" || { echo "The tag $TAG does not match the version in app.blood"; exit 1; }
+          test -f "Bloodvox-$version.dmg" || { echo "The tag $TAG does not match the version in app.blood"; exit 1; }
           scripts/release-notes.sh "$version" > notes.md
-          gh release create "$TAG" "Bloodvox-$version.zip" SHA256SUMS.txt --verify-tag --title "Bloodvox $version" --notes-file notes.md
+          gh release create "$TAG" "Bloodvox-$version.dmg" SHA256SUMS.txt --verify-tag --title "Bloodvox $version" --notes-file notes.md

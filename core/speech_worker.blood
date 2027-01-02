@@ -1,0 +1,68 @@
+namespace bloodvox
+
+priv fn work(dir: str, mine: str, jobs: std.sync.Channel<Work>, done: std.sync.Channel<Done>, bell: bloodvox.wake.Bell) needs { bloodvox.asr.Tiny, bloodvox.voices.Ml, bloodvox.wake.Socket, std.sys.Fs, std.sys.Process } {
+    defer bell.ring()
+    let engine = bloodvox.asr.Engine.open(dir, mine, 6) catch {
+        bloodvox.asr.AsrError { what } => { let _ = done.try_send(.NoModel(what)); return }
+        _ => { let _ = done.try_send(.NoModel("The speech model is missing from $dir")); return }
+    }
+    defer bloodvox.asr.Engine.close(move engine)
+    let _ = done.try_send(.Loaded)
+    bell.ring()
+    let live = bloodvox.asr.Live.new("auto", "", false)
+    let live_id: u64 = 0
+    defer live.close()
+    let voices = bloodvox.voices.Voices.new()
+    defer voices.close()
+    let passage: Vec<f32> = []
+    let (speaker, again): (u64, u64) = (0, 0)
+    while true {
+        let next = jobs.recv() catch { _ => return }
+        let job = match next {
+            .Once(job) => job
+            .Meet => { voices.begin(dir); continue }
+            .LiveOpen { id, language, among, thrifty } => { live.close(); live = bloodvox.asr.Live.new(language, among, thrifty); live_id = id; passage = []; speaker = 0; again = if thrifty { VOICE_STEP } else { 0 }; continue }
+            .LiveClose => { live.close(); live_id = 0; continue }
+            .LiveSound(pcm) => {
+                if live_id == 0 { continue }
+                let text = engine.hear(mut live, pcm) catch { _ => { live_id = 0; continue } }
+                if again > 0 {
+                    for x in pcm { passage.push(x) }
+                    if passage.len() >= again { speaker = voices.speaking(passage); again = passage.len() + VOICE_STEP }
+                }
+                let _ = done.try_send(.Live { id: live_id, text: move text, who: speaker })
+                bell.ring()
+                continue
+            }
+        }
+        if job.purpose is .Passage(at) {
+            let parts: Vec<Part> = []
+            for t in voices.split(job.pcm) {
+                let pcm = job.pcm[t.from..t.to]
+                let (text, failed) = try {
+                    (match job.server { .Some(s) => s.transcribe(pcm, job.language)?, .None => engine.transcribe(pcm, job.language, job.among)? }, false)
+                } catch { bloodvox.asr.AsrError { what } => ("[not transcribed: $what]", true) }
+                parts.push(Part { at: at + t.from, who: t.who, text: move text, failed })
+            }
+            let _ = done.try_send(.Heard { at, parts: move parts, letters: voices.table() })
+            bell.ring()
+            continue
+        }
+        let t0 = std.perf.now_ns()
+        let text = try {
+            match job.server {
+                .Some(s) => s.transcribe(job.pcm, job.language)?
+                .None => {
+                    let ended = if job.rest is .Some(from) && live_id != 0 { engine.finish(mut live, job.pcm[from..job.pcm.len()])? } else { Option<str>.None }
+                    match ended { .Some(t) => t, .None => engine.transcribe(job.pcm, job.language, job.among)? }
+                }
+            }
+        } catch {
+            bloodvox.asr.AsrError { what } => { let _ = done.try_send(.Failed { what, purpose: job.purpose }); bell.ring(); continue }
+        }
+        let _ = done.try_send(.Text { text: move text, ms: (std.perf.now_ns() - t0) / 1_000_000, purpose: job.purpose })
+        bell.ring()
+    }
+}
+
+const VOICE_STEP: u64 = 16_000

@@ -1,108 +1,123 @@
 <p align="center">
-  <img src="docs/images/icon.png" width="128" alt="Bloodvox icon: a red voice waveform on black">
+  <img src="docs/images/icon.png" width="112" alt="Bloodvox icon: a red voice waveform on black">
 </p>
 <h1 align="center">Bloodvox</h1>
 <p align="center">
   <strong>Speak. Release. It's typed.</strong><br>
-  Free, open source voice typing for macOS, written in <a href="https://blood-lang.org">Blood</a>.<br>
-  It runs on your Mac, or on a speech model you host yourself.
+  Voice typing and live meeting subtitles for your Mac. Free, open source, and offline by default.
 </p>
 <p align="center">
+  <b>English</b> ·
+  <a href="docs/readme/README.vi.md">Tiếng Việt</a> ·
+  <a href="docs/readme/README.zh-CN.md">简体中文</a> ·
+  <a href="docs/readme/README.ja.md">日本語</a> ·
+  <a href="docs/readme/README.ko.md">한국어</a> ·
+  <a href="docs/readme/README.es.md">Español</a>
+</p>
+<p align="center">
+  <a href="https://github.com/Le-Xuan-Thang/bloodvox/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Le-Xuan-Thang/bloodvox?color=e02428"></a>
   <a href="https://github.com/Le-Xuan-Thang/bloodvox/actions/workflows/build.yml"><img alt="Build" src="https://github.com/Le-Xuan-Thang/bloodvox/actions/workflows/build.yml/badge.svg"></a>
-  <a href="https://github.com/Le-Xuan-Thang/bloodvox/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Le-Xuan-Thang/bloodvox"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <img alt="macOS 15 or later, Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20Apple%20silicon-lightgrey">
 </p>
 <p align="center">
-  <img src="docs/images/dictation.png" width="780" alt="The Dictation page with Live text">
+  <a href="https://github.com/Le-Xuan-Thang/bloodvox/releases/latest"><b>⬇︎ Download for Mac</b></a>
+</p>
+<p align="center">
+  <img src="docs/images/demo.gif" width="900" alt="Hold a shortcut and speak to type in any app; then live subtitles of a three-person call, with speakers A, B and C and an English translation beside the original">
 </p>
 
-Hold a shortcut in any app, speak, and let go. Your words appear at the cursor. The name is Blood, the language it is written in, plus *vox*, Latin for voice. There is no account, no subscription and no telemetry.
+Typing is slower than talking. With Bloodvox you hold a shortcut in any app, say what you mean and let go, and your words are at the cursor. In a meeting, it shows who says what while they say it, in their language and in yours.
 
-## Features
+No account, no subscription, no tracking. Your voice stays on your Mac unless you choose a server yourself.
 
-- **Works offline.** [TinyASR](https://github.com/dkaraush/tinyasr) recognizes speech on your Mac. Vietnamese and English are included, and you can download packs for about 70 more languages, 30 to 40 MB each.
-- **Live text.** Turn it on and the words appear at the cursor while you speak, correcting themselves as you go on. If the cursor is not in a text field, they show in the floating pill.
-- **On the clipboard too.** Every dictation is also copied, so ⌘V pastes it again.
-- **Bring your own model.** Point the app at any server with OpenAI's `/v1/audio/transcriptions`, such as whisper.cpp, faster-whisper, vLLM or LocalAI, and use whatever model you run there.
-- **A shortcut for each function.** Hold to talk, press to start and stop, and start a meeting each have their own keys, and you can change all of them.
-- **Meetings.** Record a long conversation and get a transcript with times, saved after every sentence.
-- **Updates.** When a new release is out, a button in the sidebar takes you to it.
-- **Paste or type.** Paste through the clipboard, or have the characters typed.
-- **Small.** The program is about 3 MB. The included models are about 85 MB.
+## New in 0.2
+
+- **Subtitles for everything you hear.** Online meetings, videos, a talk in the room. They float over every app, and you shape the frame by dragging any edge.
+- **Who said what.** People get a letter and a color, A, B, C, worked out on your Mac.
+- **Translation as they speak**, into 20 languages, with a language model of your choice.
+- **A second look at your dictation.** A language model finds misheard words and lets you decide on the doubtful ones.
+- **Your own corrections.** Say once that "com mít" means "commit", and it stays right.
+- **Dictate for as long as you like.** The two-minute limit is gone.
+
+Everything that changed is in the [changelog](CHANGELOG.md).
+
+## What it does
+
+| | |
+|---|---|
+| 🎙️ **Type by voice, anywhere** | Hold **⌥ `** and speak, or press **⌥ 1** to start and again to stop. Turn on Live text to see the words while you talk. |
+| 🌍 **About 70 languages** | Vietnamese and English are included. Others are packs of 30 to 40 MB that you add with one click. |
+| 💬 **Meetings with subtitles** | Press **⌥ 2**. Bloodvox listens to your microphone, to your Mac, or to both, and saves a transcript with times. |
+| 🔌 **Bring your own models** | Any speech server with OpenAI's `/v1/audio/transcriptions`, any language model with `/v1/chat/completions`. |
+| 🔒 **Private by design** | Works offline. Sound is never written to disk. API keys are kept in your keychain. |
+
+<table>
+  <tr>
+    <td><img src="docs/images/meeting.png" alt="The Meeting page: what to listen to, where subtitles go, and the language to translate into"></td>
+    <td><img src="docs/images/corrections-light.png" alt="The Corrections page in the light look"></td>
+  </tr>
+  <tr>
+    <td align="center">Meetings, subtitles and translation</td>
+    <td align="center">Corrections, in the light look</td>
+  </tr>
+</table>
 
 ## Install
 
-Bloodvox needs macOS 15 or later on Apple silicon.
+You need a Mac with Apple silicon and macOS 15 or later.
 
-1. Download the Bloodvox zip file from the [latest release](https://github.com/Le-Xuan-Thang/bloodvox/releases/latest), unzip it and move **Bloodvox** to Applications.
-2. Open it. The app is not signed with an Apple developer certificate, so macOS blocks it the first time. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
-3. Allow **Accessibility** and **Microphone** when macOS asks, then hold **⌥ `** and speak.
+1. Download the `.dmg` from the [latest release](https://github.com/Le-Xuan-Thang/bloodvox/releases/latest), open it and drag **Bloodvox** to Applications.
+2. Open it. macOS blocks it the first time, because the app is not signed with a paid Apple certificate. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+3. Allow **Accessibility** (to type for you) and **Microphone** (to hear you).
 
-After an update, macOS may ask for Accessibility again.
+Now click into any text field, hold **⌥ `** and say hello. 👋
 
-### Build from source
+Something not working? See [Troubleshooting](docs/wiki/Troubleshooting.md).
 
-You need [Blood](https://blood-lang.org) 0.0.28, [Rust](https://rustup.rs) and the Xcode command line tools.
+## Learn more
 
-```sh
-git clone https://github.com/Le-Xuan-Thang/bloodvox
-cd bloodvox
-scripts/fetch-tinyasr.sh   # once: builds TinyASR and downloads the models
-scripts/bundle.sh          # makes "build/Bloodvox.app"
+- [Dictation](docs/wiki/Dictation.md): shortcuts, Live text and corrections
+- [Meetings](docs/wiki/Meetings.md): subtitles, speakers and translation
+- [Models](docs/wiki/Models.md): language packs, your own server and language models
+- [Privacy](docs/wiki/Privacy.md): what stays on your Mac, and what leaves it when
+- [How it works](docs/wiki/Architecture.md): the flow of the app, for the curious and for contributors
+
+## How it works
+
+```mermaid
+flowchart LR
+  you(["🎙️ You speak"]) --> key["Shortcut"]
+  key --> speech["Speech recognition<br>on your Mac or your server"]
+  speech --> fix["Your corrections"]
+  fix --> check{"Language model?<br>optional"}
+  check -- off --> type["Typed at the cursor"]
+  check -- on --> review["Misheard words<br>fixed or marked"] --> type
+  call(["💬 A meeting"]) --> cut["Cut into sentences<br>and speakers A, B, C"] --> speech
+  fix --> subs["Subtitles, translation<br>and transcript"]
 ```
 
-Builds are signed ad hoc, so macOS forgets the Accessibility permission after each rebuild. Set `SIGN_IDENTITY` to a certificate to keep it.
+The app is about 3 MB of [Blood](https://blood-lang.org), a young programming language, plus the speech models. Each folder has a README that says what it is for:
 
-## Use your own speech server
-
-For example, with whisper.cpp:
-
-```sh
-whisper-server -m ggml-large-v3-turbo.bin --port 8080
-```
-
-In **Models**, choose **My server**, enter `http://127.0.0.1:8080/inference` and click **Test connection**. For a server with OpenAI's paths, enter its base address, such as `http://127.0.0.1:8000/v1`.
-
-Every recording is then sent to that address. Use `https` if the server is not on your own network. Servers that need an API key are not supported yet.
-
-<p align="center">
-  <img src="docs/images/server.png" width="780" alt="The Models page set to your own server">
-</p>
-
-## Privacy
-
-Sound is kept in memory while you speak and is never written to disk. The app uses the network only to download a language pack you ask for, to reach the server you set, and to ask GitHub once a day whether there is a new version. That question carries nothing about you, and you can switch it off in Settings. Meeting transcripts are plain text files in `~/Library/Application Support/Bloodvox/meetings`.
-
-## Status
-
-This is an early version. Not done yet: servers that need an API key, meeting translation, and Windows and Linux. See the [roadmap](ROADMAP.md).
-
-## Code
-
-| File | Does |
+| Folder | What is in it |
 |---|---|
-| `main.blood` | wires the windows, keyboard, microphone and the speech worker together |
-| `app.blood` | what the windows show |
-| `dictation.blood` | the three shortcuts and push-to-talk rules, with tests |
-| `meeting.blood` | cuts a meeting into passages and keeps its transcript |
-| `settings.blood` | the user's choices, as JSON |
-| `keyboard.blood`, `mic.blood`, `paste.blood`, `tray.blood`, `mac.blood` | the macOS side |
-| `asr.blood` | TinyASR through its C API |
-| `steady.blood` | keeps live text from flickering |
-| `models.blood` | the language packs and how to download them |
-| `update.blood` | asks GitHub for the newest release |
-| `server.blood` | the user's own speech server |
-| `tools/transcribe.blood` | transcribes WAV files from the command line |
-| `tools/keytest.blood` | checks the shortcut listener end to end with its own key presses |
-| `tools/modeltest.blood` | checks a pack download and a real server |
-| `tools/livetest.blood` | shows every change of the live text for a WAV file |
-| `tools/preview.blood` | shows the windows in one state, without microphone or keyboard |
+| [`core/`](core/README.md) | the program: event loop, background workers, settings |
+| [`windows/`](windows/README.md) | everything you see |
+| [`dictation/`](dictation/README.md) | shortcut rules and corrections |
+| [`meeting/`](meeting/README.md) | passages, speakers and the subtitle frame |
+| [`speech/`](speech/README.md) | recognition, voices and language packs |
+| [`language/`](language/README.md) | the language model: checking and translating |
+| [`mac/`](mac/README.md) | keyboard, sound, clipboard and other macOS calls |
+| [`tools/`](tools/README.md), [`scripts/`](scripts/README.md), [`docs/`](docs/README.md), [`assets/`](assets/README.md) | helpers, building, documentation, files for the app |
 
-Bug reports, language testing and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+## Help it grow
 
-## Tiếng Việt
+- ⭐ **Star the project** if it saves you typing. It helps others find it.
+- 🗣️ **Test your language** and [tell us](https://github.com/Le-Xuan-Thang/bloodvox/issues/new/choose) how well it does.
+- 🛠️ **Contribute.** [CONTRIBUTING.md](CONTRIBUTING.md) takes you from clone to pull request, and there is plenty to do without writing code.
 
-Bloodvox là ứng dụng gõ chữ bằng giọng nói cho macOS, miễn phí, mã nguồn mở và viết bằng ngôn ngữ Blood. Giữ phím tắt, nói, thả ra là chữ hiện ở con trỏ. Tiếng Việt có sẵn và chạy ngay trên máy, không cần mạng. Bật Live text thì chữ hiện dần ngay khi bạn đang nói. Bạn cũng có thể dùng model riêng trên máy chủ của mình.
+What comes next is on the [roadmap](ROADMAP.md).
 
 ## License
 
-[MIT](LICENSE) © 2026 Le Xuan Thang. TinyASR and its models are under the [Apache License 2.0](https://github.com/dkaraush/tinyasr/blob/main/LICENSE). The Bloodvox name and icon are not covered by the MIT license: see [TRADEMARK.md](TRADEMARK.md).
+[MIT](LICENSE) © 2026 Le Xuan Thang. Speech recognition is [TinyASR](https://github.com/dkaraush/tinyasr) under the [Apache License 2.0](https://github.com/dkaraush/tinyasr/blob/main/LICENSE). The voice models come from pyannote and WeSpeaker, converted by Fluid Inference, under [CC BY 4.0](assets/VOICES-NOTICE). The name and the icon are not under the MIT license: see [TRADEMARK.md](TRADEMARK.md).

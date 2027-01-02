@@ -1,0 +1,77 @@
+namespace bloodvox
+
+struct Draft { caption: u64 = 0, source: str = "", meaning: str = "", busy: bool = false }
+
+struct Early {
+    id: u64 = 0
+    caption: u64 = 0
+    source: str = ""
+    meaning: str = ""
+    busy: bool = false
+    line: Option<u64> = .None
+}
+
+struct LiveText {
+    id: u64 = 0
+    on: bool = false
+    at_cursor: bool = false
+    typed: str = ""
+    sent: u64 = 0
+}
+
+struct State {
+    app: bloodvox.app.App
+    keys: bloodvox.keyboard.Keyboard
+    mic: bloodvox.mic.Mic
+    bell: bloodvox.wake.Bell
+    cutter: bloodvox.meeting.Segmenter = bloodvox.meeting.Segmenter.new()
+    ears: bloodvox.ears.Ears
+    meeting_id: u64 = 0
+    says: Vec<Say> = []
+    caption: u64 = 0
+    caption_sent: u64 = 0
+    caption_said: bool = false
+    last_caption: u64 = 0
+    draft: Draft = Draft {}
+    early: Early = Early {}
+    carried: u64 = 0
+    drafts: Vec<Say> = []
+    live: LiveText = LiveText {}
+    stop_at: Option<u64> = .None
+    asks: Vec<Ask> = []
+    check_id: u64 = 0
+    held: str = ""
+    placed: str = ""
+    loaded: bool = false
+    built_in: str
+    mine: str
+    has_icon: bool = false
+    was_active: bool = true
+}
+
+pub fn State.job(s: State, move pcm: Vec<f32>, purpose: Use) -> Job {
+    let server = if s.app.engine == .Server { Option<bloodvox.server.Server>.Some(.{ url: s.app.server_url.value.clone(), model: s.app.server_model.value.clone() }) } else { Option<bloodvox.server.Server>.None }
+    Job { pcm: move pcm, language: s.app.language.clone(), among: bloodvox.models.candidates(s.app.installed), server: move server, purpose }
+}
+
+priv fn save(a: bloodvox.app.App) needs { std.sys.Env, std.sys.Fs } {
+    bloodvox.settings.save(bloodvox.settings.Settings { language: a.language.clone(), hotkeys: a.hotkeys, insert: a.insert, look: a.look, live: a.live, updates: a.updates, copy: a.copy, engine: a.engine, server_url: a.server_url.value.clone(), server_model: a.server_model.value.clone(), corrections: a.corrections.clone(), check: a.check, check_url: a.check_url.value.clone(), check_model: a.check_model.value.clone(), brief: a.brief, source: a.source, subtitles: a.subtitles, into: a.into.clone(), ahead: a.ahead, frame: a.panel.moved }) catch { _ => return }
+}
+
+pub fn State.provider(s: State) -> bloodvox.proof.Provider { .{ url: s.app.check_url.value.clone(), model: s.app.check_model.value.clone(), brief: s.app.brief } }
+
+priv fn settle(mut s: State, problem: str) {
+    s.keys.complete()
+    s.live.on = false
+    s.live.typed = ""
+    s.app.checking = false
+    s.app.heard = ""
+    s.app.problem = problem.clone()
+    s.app.phase = if s.loaded { .Ready } else { .Loading }
+}
+
+priv fn open_window(mut s: State, shown: bool) needs { bloodvox.mac.Sys } {
+    s.app.window_open = shown
+    s.was_active = true
+    bloodvox.mac.in_dock(shown)
+}

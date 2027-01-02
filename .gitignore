@@ -1,3 +1,5 @@
 /vendor/
 /models/
 /build/
+/Bloodvox-*.dmg
+/SHA256SUMS.txt

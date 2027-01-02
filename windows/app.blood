@@ -1,0 +1,107 @@
+namespace bloodvox.app
+
+@derive(Copy, Eq, Show) pub enum Win { Main, Pill, Review, Subtitles }
+
+@derive(Copy, Eq, Show) pub enum Phase { Loading, NeedsPermission, Ready, Listening, Writing }
+
+@derive(Copy, Eq, Show) pub enum Tab { Dictate, Meeting, Corrections, Models, Shortcuts, Settings, Help }
+const TABS: [Tab; 7] = [.Dictate, .Meeting, .Corrections, .Models, .Shortcuts, .Settings, .Help]
+
+@derive(Copy, Eq, Show) pub enum Link { Source, Guide, Report, Release, Accessibility, Microphone, MacSound }
+
+pub enum Msg {
+    Tick, Closed, Quit
+    Go { tab: Tab }
+    OpenLanguages, SetLanguage { choice: u64 }, SetInsert { typed: bool }, SetCopy { on: bool }, SetLive { on: bool }, SetLook { light: bool }
+    Ask, CopyLast
+    Change { feature: bloodvox.dictation.Feature }, KeepOld, Clear { feature: bloodvox.dictation.Feature }, ResetShortcuts
+    SetSource { source: bloodvox.ears.Source }, SetSubtitles { place: bloodvox.settings.Subtitles }, Touch { what: bloodvox.subtitles.Touch }, Carry, SetAhead { on: bool }, OpenTargets, SetTarget { choice: u64 }
+    MeetingStart, MeetingPause, MeetingResume, MeetingEnd, ShowFiles
+    SetEngine { own: bool }, EditUrl { change: ui.FieldChange }, EditModel { change: ui.FieldChange }, TestServer
+    EditHeard { change: ui.FieldChange }, EditMeant { change: ui.FieldChange }, AddFix, RemoveFix { ix: u64 }
+    SetCheck { on: bool }, SetBrief { on: bool }, UseClaude, EditCheckUrl { change: ui.FieldChange }, EditCheckModel { change: ui.FieldChange }, EditCheckKey { change: ui.FieldChange }, SaveKey, DropKey, TestCheck
+    Choose { ix: u64 }, CloseReview
+    Download { pack: u64 }, StopDownload, Remove { pack: u64 }
+    Open { link: Link }, LookForUpdate, SetUpdates { on: bool }
+}
+
+pub struct App {
+    tab: Tab = .Dictate
+    phase: Phase = .Loading
+    problem: str = ""
+    last: str = ""
+    live: bool = false
+    heard: str = ""
+    last_ms: u64 = 0
+    level: f32 = 0.0
+    seconds: f32 = 0.0
+    language: str = "auto"
+    languages_open: bool = false
+    engine: bloodvox.settings.Engine = .TinyAsr
+    server_url: ui.TextField = ui.TextField {}
+    server_model: ui.TextField = ui.TextField {}
+    server_note: str = ""
+    installed: Vec<bool> = []
+    downloading: Option<u64> = .None
+    received: u64 = 0
+    download_note: str = ""
+    insert: bloodvox.settings.Insert = .Paste
+    look: bloodvox.settings.Look = .Dark
+    hotkeys: bloodvox.dictation.Hotkeys = bloodvox.dictation.Hotkeys.standard()
+    active: bloodvox.dictation.Feature = .Hold
+    recording: Option<bloodvox.dictation.Feature> = .None
+    refused: str = ""
+    copy: bool = true
+    updates: bool = true
+    newest: str = ""
+    update_note: str = ""
+    corrections: Vec<bloodvox.corrections.Rule> = []
+    wrong: ui.TextField = ui.TextField {}
+    right: ui.TextField = ui.TextField {}
+    fix_note: str = ""
+    check: bool = false
+    check_url: ui.TextField = ui.TextField {}
+    check_model: ui.TextField = ui.TextField {}
+    brief: bool = false
+    check_key: ui.TextField = ui.TextField {}
+    has_key: bool = false
+    check_note: str = ""
+    checking: bool = false
+    review: bloodvox.proof.Review = bloodvox.proof.Review {}
+    review_note: str = ""
+    review_until: Option<u64> = .None
+    meeting: bloodvox.meeting.Meeting = bloodvox.meeting.Meeting {}
+    source: bloodvox.ears.Source = .Both
+    subtitles: bloodvox.settings.Subtitles = .Bottom
+    panel: bloodvox.subtitles.Panel = bloodvox.subtitles.Panel {}
+    into: str = ""
+    targets_open: bool = false
+    caption: str = ""
+    caption_meaning: str = ""
+    caption_who: u64 = 0
+    ahead: bool = true
+    mac_silent: bool = false
+    window_open: bool = true
+    screen_w: f32 = 1500.0
+    screen_h: f32 = 950.0
+    wake_fd: i32 = -1
+}
+
+pub const VERSION: str = "0.2.0"
+pub const REPO: str = "Le-Xuan-Thang/bloodvox"
+
+pub fn address(link: Link) -> str {
+    match link {
+        .Source => "https://github.com/$REPO"
+        .Guide => "https://github.com/$REPO#readme"
+        .Report => "https://github.com/$REPO/issues/new/choose"
+        .Release => "https://github.com/$REPO/releases/latest"
+        .Accessibility => "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        .Microphone => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        .MacSound => "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+    }
+}
+
+pub fn App.languages(a: App) -> Vec<bloodvox.models.Language> { bloodvox.models.languages(a.installed) }
+
+pub fn App.is_translating(a: App) -> bool { !a.into.is_empty() && a.into != a.language }

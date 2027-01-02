@@ -1,0 +1,98 @@
+namespace bloodvox
+
+priv fn collect(mut s: State, done: std.sync.Channel<Done>) needs { bloodvox.mac.Sys, std.sys.Env, std.sys.Fs } {
+    while done.try_recv() is .Ok(got) {
+        match got {
+            .Loaded => { s.loaded = true; s.app.phase = if s.keys.listen() { .Ready } else { .NeedsPermission } }
+            .NoModel { what } => settle(mut s, what)
+            .Failed { what, purpose } => match purpose {
+                .Dictation => settle(mut s, what)
+                .Passage(_) => {}
+                .Test => s.app.server_note = what
+            }
+            .Heard { at: _, parts, letters } => note(mut s, parts, move letters)
+            .Live { id, text, who } => {
+                if id == s.caption && s.caption != 0 && !text.is_empty() {
+                    s.app.caption = bloodvox.corrections.fix(text, s.app.corrections)
+                    s.app.caption_who = who
+                    if !s.caption_said { s.app.caption_meaning = "" }
+                    s.caption_said = true
+                    continue
+                }
+                if id != s.live.id || !s.live.on || s.app.phase != .Listening || text.is_empty() { continue }
+                text = bloodvox.corrections.fix(text, s.app.corrections)
+                if !(s.live.at_cursor && follow(mut s, text)) { s.app.heard = text }
+            }
+            .Fetched { pack: _, problem } => {
+                s.app.downloading = .None
+                s.app.download_note = problem
+                s.app.installed = bloodvox.models.installed(s.built_in, s.mine)
+            }
+            .Said { id, line, text, problem } => {
+                if id != s.meeting_id { continue }
+                if !problem.is_empty() { s.app.problem = "$NOT_TRANSLATED $problem" } else if s.app.problem.starts_with(NOT_TRANSLATED) { s.app.problem = "" }
+                if line < s.app.meeting.lines.len() { s.app.meeting.lines[line].asked = false }
+                if s.app.meeting.explain(line, text) { write_down(mut s) }
+            }
+            .Drafted { id, text } => {
+                if id != s.draft.caption { continue }
+                s.draft.busy = false
+                if text.is_empty() { continue }
+                s.draft.meaning = text.clone()
+                if id == s.caption && s.early.caption != id { s.app.caption_meaning = move text }
+            }
+            .Foreseen { id, text } => {
+                if id != s.early.id { continue }
+                s.early.busy = false
+                s.early.meaning = text.clone()
+                if s.early.line is .Some(line) {
+                    s.early.line = .None
+                    if text.is_empty() { ask_meaning(mut s, line) } else if s.app.meeting.explain(line, text) { write_down(mut s) }
+                } else if s.early.caption == s.caption && !text.is_empty() { s.app.caption_meaning = move text }
+            }
+            .Tested { note } => s.app.check_note = note
+            .HasKey { origin, saved } => if origin == bloodvox.proof.origin(s.app.check_url.value) {
+                if !saved && !s.app.check_key.value.is_empty() { s.app.check_note = "The key could not be saved. Check that it was copied whole." }
+                if saved { s.app.check_key.set("") }
+                s.app.has_key = saved
+            }
+            .Checked { id, review, problem } => if id == s.check_id { checked(mut s, move review, problem) }
+            .Looked(answer) => match answer {
+                .Newer { version } => { s.app.newest = version; s.app.update_note = "" }
+                .Current => { s.app.newest = ""; s.app.update_note = "You have the newest version." }
+                .Unknown { why } => s.app.update_note = why
+            }
+            .Text { text, ms, purpose } => {
+                text = bloodvox.corrections.fix(text, s.app.corrections)
+                match purpose {
+                    .Dictation => {}
+                    .Passage(_) => continue
+                    .Test => { s.app.server_note = "Connected. It answered in $ms ms."; continue }
+                }
+                let is_typed = !s.live.typed.is_empty()
+                if text.is_empty() { let _ = follow(mut s, ""); settle(mut s, "No speech heard."); continue }
+                if is_typed {
+                    let kept = follow(mut s, text)
+                    s.app.last = text.clone()
+                    s.app.last_ms = ms
+                    let copied = s.app.copy && bloodvox.paste.copy(text)
+                    let place = if copied { "The full text is below and on the clipboard." } else { "The full text is below." }
+                    settle(mut s, if kept { "" } else { "The last corrections were not typed. $place" })
+                    if kept { s.placed = text.clone() }
+                    if s.app.check { check(mut s, text) }
+                    continue
+                }
+                s.app.last = text.clone()
+                s.app.last_ms = ms
+                if s.app.check {
+                    check(mut s, text)
+                    s.held = move text
+                    s.app.checking = true
+                    s.keys.set_checking(true)
+                    continue
+                }
+                deliver(mut s, text, "")
+            }
+        }
+    }
+}

@@ -1,0 +1,274 @@
+namespace bloodvox.mac
+
+@repr(transparent) @derive(Copy) pub struct Ref { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct Class { priv raw: u64 }
+
+@repr(C) @derive(Copy) pub struct Point { x: f64, y: f64 }
+@repr(C) @derive(Copy) pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
+
+@repr(C) @derive(Copy) pub struct Format {
+    rate: f64
+    id: u32
+    flags: u32
+    packet_bytes: u32
+    packet_frames: u32
+    frame_bytes: u32
+    channels: u32
+    bits: u32
+    reserved: u32 = 0
+}
+
+@repr(C) @derive(Copy) pub struct QueueBuffer { capacity: u32 = 0, pad: u32 = 0, data: u64 = 0, bytes: u32 = 0, pad2: u32 = 0 }
+
+@repr(C) @derive(Copy) pub struct Property { name: u32, scope: u32 = 0x676c_6f62, element: u32 = 0 }
+
+@repr(C) @derive(Copy) pub struct Sounds { count: u32 = 0, pad: u32 = 0, channels: u32 = 0, bytes: u32 = 0, data: u64 = 0 }
+
+pub extern service Sys {
+    fn cf_string(alloc: u64, text: std.ffi.CStr, encoding: u32) -> Option<Ref> = "CFStringCreateWithCString"
+    fn cf_data(alloc: u64, bytes: [u8]) -> Option<Ref> = "CFDataCreate"
+    fn cf_plist(alloc: u64, data: Ref, options: u64, format: u64, error: u64) -> Option<Ref> = "CFPropertyListCreateWithData"
+    fn cf_release(r: Ref) = "CFRelease"
+    fn symbol(library: i64, name: std.ffi.CStr) -> u64 = "dlsym"
+    fn read_ref(mut into: Ref, from: u64, bytes: u64) -> u64 = "memmove"
+    fn run_loop() -> Ref = "CFRunLoopGetMain"
+    fn add_source(l: Ref, source: Ref, mode: Ref) = "CFRunLoopAddSource"
+    fn port_source(alloc: u64, port: Ref, order: i64) -> Option<Ref> = "CFMachPortCreateRunLoopSource"
+
+    fn executable_path(@ptr mut path: [u8], mut size: u32) -> i32 = "_NSGetExecutablePath"
+
+    fn main_display() -> u32 = "CGMainDisplayID"
+    fn display_bounds(display: u32) -> Rect = "CGDisplayBounds"
+    fn displays_at(x: f64, y: f64, most: u32, displays: u64, mut count: u32) -> i32 = "CGGetDisplaysWithPoint"
+    fn event_now(source: u64) -> Option<Ref> = "CGEventCreate"
+    fn event_location(event: Ref) -> Point = "CGEventGetLocation"
+    fn button_down(state: i32, button: u32) -> bool = "CGEventSourceButtonState"
+
+    fn trusted() -> bool = "AXIsProcessTrusted"
+    fn trusted_with(options: Ref) -> bool = "AXIsProcessTrustedWithOptions"
+    fn system_wide() -> Ref = "AXUIElementCreateSystemWide"
+    fn element_timeout(element: Ref, seconds: f32) -> i32 = "AXUIElementSetMessagingTimeout"
+    fn element_get(element: Ref, name: Ref, mut value: u64) -> i32 = "AXUIElementCopyAttributeValue"
+    fn element_can_set(element: Ref, name: Ref, mut can: u8) -> i32 = "AXUIElementIsAttributeSettable"
+    fn cf_equal(a: Ref, b: Ref) -> bool = "CFEqual"
+    fn tap_create(tap: u32, place: u32, options: u32, mask: u64, callback: std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>, user: u64) -> Option<Ref> = "CGEventTapCreate"
+    fn tap_enable(tap: Ref, on: bool) = "CGEventTapEnable"
+    fn event_field(event: u64, field: u32) -> i64 = "CGEventGetIntegerValueField"
+    fn event_flags(event: u64) -> u64 = "CGEventGetFlags"
+    fn key_event(source: u64, key: u16, down: bool) -> Option<Ref> = "CGEventCreateKeyboardEvent"
+    fn set_flags(event: Ref, flags: u64) = "CGEventSetFlags"
+    fn set_field(event: Ref, field: u32, value: i64) = "CGEventSetIntegerValueField"
+    fn post(tap: u32, event: Ref) = "CGEventPost"
+    fn set_text(event: Ref, count: u64, @ptr units: [u16]) = "CGEventKeyboardSetUnicodeString"
+
+    fn queue_new(format: Format, callback: std.ffi.CFn<fn(u64, u64, u64, u64, u32, u64) -> ()>, user: u64, run_loop: Ref, mode: Ref, flags: u32, mut queue: u64) -> i32 = "AudioQueueNewInput"
+    fn queue_buffer(queue: u64, bytes: u32, mut buffer: u64) -> i32 = "AudioQueueAllocateBuffer"
+    fn queue_enqueue(queue: u64, buffer: u64, packets: u32, descriptions: u64) -> i32 = "AudioQueueEnqueueBuffer"
+    fn queue_start(queue: u64, at: u64) -> i32 = "AudioQueueStart"
+    fn queue_stop(queue: u64, now: bool) -> i32 = "AudioQueueStop"
+    fn queue_dispose(queue: u64, now: bool) -> i32 = "AudioQueueDispose"
+    fn read_buffer(mut into: QueueBuffer, from: u64, bytes: u64) -> u64 = "memmove"
+    fn read_samples(@ptr mut into: [f32], from: u64, bytes: u64) -> u64 = "memcpy"
+
+    fn property_id(object: u32, what: Property, qualifier: u32, data: u64, mut size: u32, mut value: u32) -> i32 = "AudioObjectGetPropertyData"
+    fn property_rate(object: u32, what: Property, qualifier: u32, data: u64, mut size: u32, mut value: f64) -> i32 = "AudioObjectGetPropertyData"
+    fn property_ref(object: u32, what: Property, qualifier: u32, data: u64, mut size: u32, mut value: u64) -> i32 = "AudioObjectGetPropertyData"
+    fn sound_tap(description: Ref, mut tap: u32) -> i32 = "AudioHardwareCreateProcessTap"
+    fn sound_tap_drop(tap: u32) -> i32 = "AudioHardwareDestroyProcessTap"
+    fn device_new(description: Ref, mut device: u32) -> i32 = "AudioHardwareCreateAggregateDevice"
+    fn device_drop(device: u32) -> i32 = "AudioHardwareDestroyAggregateDevice"
+    fn device_listen(device: u32, callback: std.ffi.CFn<fn(u32, u64, u64, u64, u64, u64, u64) -> i32>, user: u64, mut id: u64) -> i32 = "AudioDeviceCreateIOProcID"
+    fn device_forget(device: u32, id: u64) -> i32 = "AudioDeviceDestroyIOProcID"
+    fn device_start(device: u32, id: u64) -> i32 = "AudioDeviceStart"
+    fn device_stop(device: u32, id: u64) -> i32 = "AudioDeviceStop"
+    fn read_sounds(mut into: Sounds, from: u64, bytes: u64) -> u64 = "memmove"
+    fn socket_put(fd: i32, from: u64, bytes: u64, flags: i32) -> i64 = "send"
+    fn socket_get(fd: i32, @ptr mut into: [f32], bytes: u64, flags: i32) -> i64 = "recv"
+    fn socket_set(fd: i32, level: i32, name: i32, mut value: i32, size: u32) -> i32 = "setsockopt"
+    fn cf_text(text: Ref, @ptr mut into: [u8], size: i64, encoding: u32) -> bool = "CFStringGetCString"
+    @objc_class("CATapDescription") fn sound_tap_class() -> Class
+    @objc("alloc") fn alloc(c: Class) -> Ref
+    @objc("initMonoGlobalTapButExcludeProcesses:") fn all_sound_but(r: Ref, processes: Ref) -> Ref
+    @objc("setPrivate:") fn set_private(r: Ref, on: bool)
+    @objc_class("NSArray") fn array_class() -> Class
+    @objc("array") fn array(c: Class) -> Ref
+
+    @objc_class("NSPasteboard") fn pasteboard_class() -> Class
+    @objc("generalPasteboard") fn pasteboard(c: Class) -> Ref
+    @objc("clearContents") fn pasteboard_clear(p: Ref) -> i64
+    @objc("setString:forType:") fn pasteboard_set(p: Ref, text: Ref, kind: Ref) -> bool
+
+    fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    fn class_new(parent: Class, name: std.ffi.CStr, extra: u64) -> Class = "objc_allocateClassPair"
+    fn class_method(c: Class, name: u64, code: std.ffi.CFn<fn(u64, u64, Ref) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn class_ready(c: Class) = "objc_registerClassPair"
+    @objc_class("NSObject") fn object_class() -> Class
+    @objc("new") fn make(c: Class) -> Ref
+    @objc("retain") fn retain(r: Ref) -> Ref
+
+    @objc_class("NSStatusBar") fn status_bar_class() -> Class
+    @objc("systemStatusBar") fn status_bar(c: Class) -> Ref
+    @objc("statusItemWithLength:") fn status_item(bar: Ref, length: f64) -> Ref
+    @objc("button") fn status_button(item: Ref) -> Ref
+    @objc_class("NSImage") fn image_class() -> Class
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol_image(c: Class, name: Ref, label: Ref) -> Option<Ref>
+    @objc("setImage:") fn set_image(button: Ref, image: Ref)
+    @objc("setTitle:") fn set_title(button: Ref, title: Ref)
+    @objc_class("NSMenu") fn menu_class() -> Class
+    @objc("addItemWithTitle:action:keyEquivalent:") fn menu_add(menu: Ref, title: Ref, action: u64, key: Ref) -> Ref
+    @objc("setMenu:") fn set_menu(item: Ref, menu: Ref)
+    @objc("setTarget:") fn set_target(item: Ref, target: Ref)
+    @objc("setTag:") fn set_tag(item: Ref, tag: i64)
+    @objc("tag") fn tag(item: Ref) -> i64
+
+    @objc_class("NSApplication") fn app_class() -> Class
+    @objc("sharedApplication") fn app(c: Class) -> Ref
+    @objc("setActivationPolicy:") fn set_policy(app: Ref, policy: i64) -> bool
+    @objc("activateIgnoringOtherApps:") fn activate(app: Ref, force: bool)
+    @objc("isActive") fn is_active(app: Ref) -> bool
+
+    @objc_class("NSCursor") fn cursor_class() -> Class
+    @objc("arrowCursor") fn arrow(c: Class) -> Ref
+    @objc("openHandCursor") fn open_hand(c: Class) -> Ref
+    @objc("closedHandCursor") fn closed_hand(c: Class) -> Ref
+    @objc("frameResizeCursorFromPosition:inDirections:") fn resize_cursor(c: Class, position: u64, directions: u64) -> Ref
+    @objc("set") fn cursor_set(cursor: Ref)
+    fn connection() -> i32 = "CGSMainConnectionID"
+    fn connection_set(from: i32, to: i32, name: Ref, value: Ref) -> i32 = "CGSSetConnectionProperty"
+
+    @c_symbol("bloodvox_on_menu") fn on_menu_symbol() -> std.ffi.CFn<fn(u64, u64, Ref) -> ()>
+    @c_symbol("bloodvox_on_key") fn on_key_symbol() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>
+    @c_symbol("bloodvox_on_sound") fn on_sound_symbol() -> std.ffi.CFn<fn(u32, u64, u64, u64, u64, u64, u64) -> i32>
+    @c_symbol("bloodvox_on_audio") fn on_audio_symbol() -> std.ffi.CFn<fn(u64, u64, u64, u64, u32, u64) -> ()>
+}
+
+const UTF8: u32 = 0x0800_0100
+
+pub fn string(text: str) -> Option<Ref> needs { Sys } {
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(text) catch { _ => return .None }
+        Sys.cf_string(0, c, UTF8)
+    }
+}
+
+pub fn plist(body: str) -> Option<Ref> needs { Sys } {
+    let .Some(data) = Sys.cf_data(0, std.bytes.of_str("<plist version=\"1.0\">$body</plist>")) else { return .None }
+    defer Sys.cf_release(data)
+    Sys.cf_plist(0, data, 0, 0, 0)
+}
+
+pub fn sound_text(object: u32, name: u32) -> str needs { Sys } {
+    let size: u32 = 8
+    let value: u64 = 0
+    if Sys.property_ref(object, Property { name }, 0, 0, mut size, mut value) != 0 || value == 0 { return "" }
+    let text = Ref { raw: value }
+    defer Sys.cf_release(text)
+    let bytes: [u8; 256] = [0; 256]
+    if !Sys.cf_text(text, mut bytes, 256, UTF8) { return "" }
+    let end: u64 = 0
+    while end < 256 && bytes[end] != 0 { end += 1 }
+    std.text.from_utf8_lossy(bytes[0..end])
+}
+
+const ANY_LIBRARY: i64 = -2
+
+pub fn common_modes() -> Option<Ref> needs { Sys } {
+    let at = Sys.symbol(ANY_LIBRARY, c"kCFRunLoopCommonModes")
+    if at == 0 { return .None }
+    let mode = Ref { raw: 0 }
+    let _ = Sys.read_ref(mut mode, at, 8)
+    .Some(mode)
+}
+
+pub fn accessibility(ask: bool) -> bool needs { Sys } {
+    if !ask { return Sys.trusted() }
+    let .Some(options) = plist("<dict><key>AXTrustedCheckOptionPrompt</key><true/></dict>") else { return Sys.trusted() }
+    defer Sys.cf_release(options)
+    Sys.trusted_with(options)
+}
+
+pub fn executable() -> str needs { Sys } {
+    let path: [u8; 4096] = [0; 4096]
+    let size: u32 = 4096
+    if Sys.executable_path(mut path, mut size) != 0 { return "" }
+    let end: u64 = 0
+    while end < 4096 && path[end] != 0 { end += 1 }
+    std.text.from_utf8_lossy(path[0..end])
+}
+
+const BUNDLE_ID: str = "io.github.le-xuan-thang.bloodvox"
+
+pub fn renew_accessibility() needs { Sys, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    if Sys.trusted() { return }
+    let cmd = std.sys.command("/usr/bin/tccutil")
+    std.sys.arg(mut cmd, "reset")
+    std.sys.arg(mut cmd, "Accessibility")
+    std.sys.arg(mut cmd, BUNDLE_ID)
+    let _ = std.sys.Process.run(cmd)?
+    let _ = accessibility(true)
+}
+
+pub fn in_dock(shown: bool) needs { Sys } {
+    let app = Sys.app(Sys.app_class())
+    let _ = Sys.set_policy(app, if shown { 0 } else { 1 })
+    if shown { Sys.activate(app, true) }
+}
+
+pub fn is_active() -> bool needs { Sys } { Sys.is_active(Sys.app(Sys.app_class())) }
+
+pub fn pointer() -> Option<Point> needs { Sys } {
+    let .Some(event) = Sys.event_now(0) else { return .None }
+    defer Sys.cf_release(event)
+    .Some(Sys.event_location(event))
+}
+
+pub fn is_on_a_display(p: Point) -> bool needs { Sys } {
+    let count: u32 = 0
+    Sys.displays_at(p.x, p.y, 0, 0, mut count) == 0 && count > 0
+}
+
+@derive(Copy, Eq) pub enum Hand { Arrow, Open, Closed,
+    Resize { x: i32, y: i32 } }
+
+pub fn allow_hands() needs { Sys } {
+    let .Some(name) = string("SetsCursorInBackground") else { return }
+    defer Sys.cf_release(name)
+    let .Some(yes) = plist("<true/>") else { return }
+    defer Sys.cf_release(yes)
+    let c = Sys.connection()
+    let _ = Sys.connection_set(c, c, name, yes)
+}
+
+pub fn point_with(hand: Hand) needs { Sys } {
+    let c = Sys.cursor_class()
+    Sys.cursor_set(match hand { .Arrow => Sys.arrow(c), .Open => Sys.open_hand(c), .Closed => Sys.closed_hand(c),
+        .Resize { x, y } => Sys.resize_cursor(c, (if y < 0 { 1 } else if y > 0 { 4 } else { 0 }) + (if x < 0 { 2 } else if x > 0 { 8 } else { 0 }), 3) })
+}
+
+priv fn attribute(element: Ref, name: str) -> Option<Ref> needs { Sys } {
+    let .Some(key) = string(name) else { return .None }
+    defer Sys.cf_release(key)
+    let value: u64 = 0
+    if Sys.element_get(element, key, mut value) != 0 || value == 0 { return .None }
+    .Some(Ref { raw: value })
+}
+
+pub fn in_text_field() -> bool needs { Sys } {
+    let system = Sys.system_wide()
+    defer Sys.cf_release(system)
+    let _ = Sys.element_timeout(system, 0.2)
+    let .Some(field) = attribute(system, "AXFocusedUIElement") else { return false }
+    defer Sys.cf_release(field)
+    if attribute(field, "AXRole") is .Some(role) {
+        defer Sys.cf_release(role)
+        for name in ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"] {
+            let .Some(want) = string(name) else { continue }
+            defer Sys.cf_release(want)
+            if Sys.cf_equal(role, want) { return true }
+        }
+    }
+    let .Some(range) = string("AXSelectedTextRange") else { return false }
+    defer Sys.cf_release(range)
+    let can: u8 = 0
+    Sys.element_can_set(field, range, mut can) == 0 && can != 0
+}

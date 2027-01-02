@@ -1,14 +1,15 @@
 #!/bin/sh
-# Builds "build/Bloodvox.app". Run scripts/fetch-tinyasr.sh first.
 set -eu
 cd "$(dirname "$0")/.."
-version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' app.blood)
-[ -n "$version" ] || { echo "no VERSION in app.blood" >&2; exit 1; }
+version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' windows/app.blood)
+[ -n "$version" ] || { echo "no VERSION in windows/app.blood" >&2; exit 1; }
 app="build/Bloodvox.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources/models"
 blood build bloodvox.main --opt 3 -o "$app/MacOS/bloodvox"
 cp models/vi.tzf models/en-ru-uk.tzf models/tinylid.bin models/silero_vad.onnx "$app/Resources/models/"
-cp vendor/TINYASR-LICENSE LICENSE "$app/Resources/"
+rm -rf "$app/Resources/models/voices"
+cp -R models/voices "$app/Resources/models/"
+cp vendor/TINYASR-LICENSE LICENSE assets/VOICES-NOTICE "$app/Resources/"
 cp assets/icon.icns "$app/Resources/icon.icns"
 cat > "$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -25,6 +26,8 @@ cat > "$app/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key>
   <string>Bloodvox uses the microphone to transcribe speech locally on this Mac.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Bloodvox listens to the sound this Mac plays to transcribe online meetings and videos.</string>
 </dict>
 </plist>
 PLIST

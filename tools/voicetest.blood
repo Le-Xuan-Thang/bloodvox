@@ -1,0 +1,26 @@
+namespace bloodvox.tools.voicetest
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, bloodvox.voices.Ml } {
+        let args = std.os.args()
+        if args.is_empty() { std.sys.Stdio.eprintln("usage: voicetest FILE.wav"); return 2 }
+        let bytes = std.sys.Fs.read(args[0]) catch { _ => { std.sys.Stdio.eprintln("cannot read the file"); return 1 } }
+        let pcm: Vec<f32> = []
+        let i: u64 = 44
+        while i + 1 < bytes.len() { let n = bytes[i].to_i32() + bytes[i + 1].to_i32() * 256; pcm.push((if n > 32_767 { n - 65_536 } else { n }).to_f32() / 32768.0); i += 2 }
+        let voices = bloodvox.voices.Voices.new()
+        voices.begin("models")
+        defer voices.close()
+        if !voices.is_on() { std.sys.Stdio.eprintln("no voice models; run scripts/fetch-tinyasr.sh"); return 1 }
+        let cutter = bloodvox.meeting.Segmenter.new()
+        cutter.brisk = true
+        let found: Vec<(u64, bloodvox.speakers.Turn)> = []
+        let t0 = std.perf.now_ns()
+        for p in cutter.push(pcm) { for t in voices.split(p.pcm) { found.push((p.at, t)) } }
+        let ms = (std.perf.now_ns() - t0) / 1_000_000
+        let letters = voices.table()
+        for (at, t) in found { std.sys.Stdio.eprintln("${at + t.from} ${at + t.to} ${if t.who is .Some(k) { bloodvox.speakers.letter(letters[k]) } else { "" }}") }
+        std.sys.Stdio.eprintln("# ${found.len()} turns, $ms ms for ${pcm.len() / 16_000} s")
+        0
+    }
+}

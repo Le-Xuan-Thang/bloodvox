@@ -1,0 +1,48 @@
+namespace bloodvox
+
+const REVIEW_NS: u64 = 8_000_000_000
+
+priv fn checked(mut s: State, move review: bloodvox.proof.Review, problem: str) needs { bloodvox.mac.Sys } {
+    let note = if problem.is_empty() { "" } else { "Typed as heard. $problem" }
+    let marked = !review.marks.is_empty()
+    if !s.held.is_empty() {
+        let text = if marked { review.text() } else { s.held.clone() }
+        deliver(mut s, text, note)
+    } else {
+        if !note.is_empty() { s.app.problem = note.clone() }
+        if marked { replace(mut s, review.text()) }
+    }
+    if !marked { return }
+    s.app.review_until = if review.has_doubt() { .None } else { .Some(std.perf.now_ns() + REVIEW_NS) }
+    s.app.review = move review
+}
+
+priv fn replace(mut s: State, text: str) needs { bloodvox.mac.Sys } {
+    if text == s.app.last { return }
+    s.app.last = text.clone()
+    if !s.placed.is_empty() && !s.keys.touched() && bloodvox.paste.revise(s.placed, text) {
+        s.placed = text.clone()
+        s.app.review_note = ""
+        if s.app.copy { let _ = bloodvox.paste.copy(text) }
+        return
+    }
+    s.placed = ""
+    s.app.review_note = if bloodvox.paste.copy(text) { "Not changed in the app, because the cursor may have moved or the text is long. The new text is on the clipboard." } else { "Not changed in the app. The new text is on the Dictation page." }
+}
+
+priv fn close_review(mut s: State) {
+    s.app.review = bloodvox.proof.Review {}
+    s.app.review_until = .None
+    s.app.review_note = ""
+}
+
+priv fn choose(mut s: State, ix: u64) needs { bloodvox.mac.Sys, std.sys.Env, std.sys.Fs } {
+    if ix >= s.app.review.marks.len() || s.app.review.marks[ix].right.is_empty() { return }
+    let used = !s.app.review.marks[ix].used
+    s.app.review.marks[ix].used = used
+    s.app.review_until = .None
+    let wrong = s.app.review.wrong(ix)
+    bloodvox.corrections.learn(mut s.app.corrections, wrong, if used { s.app.review.marks[ix].right } else { wrong })
+    save(s.app)
+    replace(mut s, s.app.review.text())
+}

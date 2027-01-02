@@ -1,0 +1,103 @@
+namespace bloodvox.app
+
+pub fn feature_name(f: bloodvox.dictation.Feature) -> str {
+    match f { .Hold => "Hold to talk", .Toggle => "Press to start and stop", .Meeting => "Meeting" }
+}
+
+priv fn feature_help(f: bloodvox.dictation.Feature) -> str {
+    match f {
+        .Hold => "Keep the keys down while you speak. Release to type."
+        .Toggle => "Press once to start, again to type. For longer text."
+        .Meeting => "Press to start a meeting, again to end it."
+    }
+}
+
+pub fn App.headline(a: App) -> str {
+    match a.phase {
+        .Loading => if a.problem.is_empty() { "Loading speech model…" } else { "Speech model unavailable" }
+        .NeedsPermission => "Allow Accessibility"
+        .Ready => if a.meeting.is_open() { "Meeting in progress" } else { "Ready" }
+        .Listening => "Listening"
+        .Writing => if a.checking { "Checking words…" } else { "Writing…" }
+    }
+}
+
+pub fn App.hint(a: App) -> str {
+    if !a.problem.is_empty() { return a.problem.clone() }
+    match a.phase {
+        .NeedsPermission => return "Bloodvox needs it to see the shortcuts and type for you."
+        .Listening => return if a.active == .Hold { "Release to type, Esc to cancel" } else { "Press again to type, Esc to cancel" }
+        .Writing if a.checking => return "Esc types them as heard"
+        _ => {}
+    }
+    if a.meeting.is_open() { return "Dictation is back when the meeting ends." }
+    a.how()
+}
+
+pub fn App.how(a: App) -> str {
+    match a.hotkeys.hold {
+        .Some(h) => match a.hotkeys.toggle {
+            .Some(t) => "Hold ${h.label()}, or press ${t.label()}, and speak"
+            .None => "Hold ${h.label()} and speak"
+        }
+        .None => match a.hotkeys.toggle {
+            .Some(t) => "Press ${t.label()} and speak"
+            .None => "Set a shortcut on the Shortcuts page to dictate."
+        }
+    }
+}
+
+pub fn clock(seconds: f32) -> str {
+    let s = seconds.to_u64()
+    let rest = s % 60
+    if rest < 10 { "${s / 60}:0$rest" } else { "${s / 60}:$rest" }
+}
+
+priv fn length(s: str) -> u64 { let n: u64 = 0; for c in s.chars() { n += width(c) }; n }
+
+priv fn width(c: u32) -> u64 { if c >= 0x1100 && !(c >= 0x1e00 && c < 0x2e80) { 2 } else { 1 } }
+
+pub fn ending(text: str, most: u64) -> str {
+    let words = text.split(" ")
+    let out = ""
+    let i = words.len()
+    while i > 0 {
+        i -= 1
+        let longer = if out.is_empty() { words[i].clone() } else { "${words[i]} $out" }
+        if length(longer) > most {
+            if !out.is_empty() { return "…$out" }
+            let left = length(longer)
+            for c in longer.chars() { if left <= most { out.push_char(c) }; left -= width(c) }
+            return "…$out"
+        }
+        out = move longer
+    }
+    move out
+}
+
+pub fn beginning(text: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in text.chars() { if n == most { return "$out…" }; out.push_char(c); n += 1 }
+    move out
+}
+
+test "clock pads seconds" {
+    assert clock(5.2) == "0:05"
+    assert clock(75.0) == "1:15"
+}
+
+test "the ending keeps whole words" {
+    assert ending("một hai ba", 20) == "một hai ba"
+    assert ending("một hai ba", 6) == "…hai ba"
+    assert ending("你好世界", 4) == "…世界"
+}
+
+test "the hint names the shortcuts that are on" {
+    let a = App { phase: .Ready }
+    assert a.hint() == "Hold ⌥ `, or press ⌥ 1, and speak"
+    a.hotkeys.assign(.Hold, .None)
+    assert a.hint() == "Press ⌥ 1 and speak"
+    a.hotkeys.assign(.Toggle, .None)
+    assert a.hint().starts_with("Set a shortcut")
+}
