@@ -1,0 +1,29 @@
+namespace bloodvox.app
+
+priv fn draw_shortcuts(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    let words = if !a.refused.is_empty() { a.refused.clone() } else if a.recording is .Some(_) { "Press the new keys with ⌃, ⌥ or ⌘, or F1 to F12. Esc keeps the old ones." } else { "Each function has its own keys, and they work in every app." }
+    draw_heading("Shortcuts", words, pen, mut v)
+    draw_ask(a, pen, mut v)
+    let free = a.phase == .Ready && !a.meeting.is_open()
+    v.col("keys", ui.Box { style: pen.group }) { mut v =>
+        for i in 0..bloodvox.dictation.FEATURES.len() {
+            let f = bloodvox.dictation.FEATURES[i]
+            let waits = a.recording == .Some(f)
+            draw_row(i, feature_name(f), feature_help(f), pen, mut v) { mut v =>
+                let keys = if waits { "Press keys…" } else if a.hotkeys.of(f) is .Some(h) { h.label() } else { "Off" }
+                v.row("keys", ui.Box { w: .Hug, pad: ui.Insets.xy(10.0, 5.0), style: pen.chip }) { mut v => v.text("label", keys, pen.keys) }
+                if waits {
+                    ui.kit.button(mut v, "keep", "Cancel", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .KeepOld)
+                } else {
+                    ui.kit.button(mut v, "change", "Change", ui.kit.ButtonStyle { size: .Sm, disabled: !free }, pen.theme, .Change(f))
+                    if a.hotkeys.of(f) is .Some(_) {
+                        ui.kit.button(mut v, "clear", "Turn off", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost, disabled: !free }, pen.theme, .Clear(f))
+                    }
+                }
+            }
+        }
+    }
+    if a.hotkeys != bloodvox.dictation.Hotkeys.standard() {
+        ui.kit.button(mut v, "reset", "Restore default shortcuts", ui.kit.ButtonStyle { size: .Sm, disabled: !free }, pen.theme, .ResetShortcuts)
+    }
+}

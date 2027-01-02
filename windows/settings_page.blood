@@ -1,0 +1,33 @@
+namespace bloodvox.app
+
+priv fn draw_settings(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    draw_heading("Settings", if a.problem.is_empty() { "Changes are saved as you make them." } else { a.problem.clone() }, pen, mut v)
+    v.col("general", ui.Box { style: pen.group }) { mut v =>
+        draw_row(0, "How your words arrive", if a.insert == .Type { "Types each character, without using the clipboard." } else { "Uses the clipboard, so your last dictation stays there too." }, pen, mut v) { mut v =>
+            ui.kit.segments(mut v, "pick", ["Paste", "Type"], if a.insert == .Type { 1 } else { 0 }, 170.0, pen.theme) { i => Msg.SetInsert(i == 1) }
+        }
+        draw_row(1, "Copy to clipboard", "Keeps the last dictation on the clipboard, also after Live text or Type, so ⌘V pastes it again.", pen, mut v) { mut v =>
+            ui.kit.segments(mut v, "pick", ["Off", "On"], if a.copy { 1 } else { 0 }, 130.0, pen.theme) { i => Msg.SetCopy(i == 1) }
+        }
+        draw_row(2, "Appearance", "", pen, mut v) { mut v =>
+            ui.kit.segments(mut v, "pick", ["Dark", "Light"], if a.look == .Light { 1 } else { 0 }, 170.0, pen.theme) { i => Msg.SetLook(i == 1) }
+        }
+        draw_row(3, "Meeting transcripts", "Plain text files on this Mac. The sound itself is never saved.", pen, mut v) { mut v =>
+            ui.kit.button(mut v, "files", "Show files", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .ShowFiles)
+        }
+    }
+    v.col("about", ui.Box { style: pen.group }) { mut v =>
+        draw_row(0, "Bloodvox $VERSION", "Free and open source, under the MIT license.", pen, mut v) { mut v =>
+            ui.kit.button(mut v, "source", "Source code", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .Open(.Source))
+        }
+        let news = if !a.newest.is_empty() { "Version ${a.newest} is ready to download." } else if !a.update_note.is_empty() { a.update_note.clone() } else { "Asks GitHub for the newest version once a day. Nothing about you is sent." }
+        draw_row(1, "Look for updates", news, pen, mut v) { mut v =>
+            if a.newest.is_empty() { ui.kit.button(mut v, "now", "Check now", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .LookForUpdate) }
+            else { ui.kit.button(mut v, "get", "Download", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, pen.theme, .Open(.Release)) }
+            ui.kit.segments(mut v, "pick", ["Off", "On"], if a.updates { 1 } else { 0 }, 110.0, pen.theme) { i => Msg.SetUpdates(i == 1) }
+        }
+        draw_row(2, "Quit", "Closing the window only hides it. The menu bar icon brings it back.", pen, mut v) { mut v =>
+            ui.kit.button(mut v, "quit", "Quit", ui.kit.ButtonStyle { size: .Sm }, pen.theme, .Quit)
+        }
+    }
+}

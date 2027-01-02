@@ -1,0 +1,42 @@
+namespace bloodvox.app
+
+const SHOWN: u64 = 40
+
+priv fn draw_meeting(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    let m = a.meeting
+    let time = bloodvox.meeting.offset(m.heard)
+    let title = match m.status { .Idle => "Meeting", .Live => "Recording  $time", .Paused => "Paused  $time", .Ending => "Finishing…", .Ended => "Meeting ended  $time" }
+    let words = if !a.problem.is_empty() { a.problem.clone() } else {
+        match m.status {
+            .Idle => "Writes down a long conversation until you end it. The sound is never saved, only the text."
+            _ => if m.lines.is_empty() { "The transcript is saved after every sentence." } else { "Saved as ${m.name}.txt" }
+        }
+    }
+    draw_heading(title, words, pen, mut v)
+    v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+        match m.status {
+            .Live => {
+                ui.kit.button(mut v, "pause", "Pause", ui.kit.ButtonStyle {}, pen.theme, .MeetingPause)
+                ui.kit.button(mut v, "end", "End meeting", ui.kit.ButtonStyle { kind: .Primary }, pen.theme, .MeetingEnd)
+            }
+            .Paused => {
+                ui.kit.button(mut v, "resume", "Resume", ui.kit.ButtonStyle {}, pen.theme, .MeetingResume)
+                ui.kit.button(mut v, "end", "End meeting", ui.kit.ButtonStyle { kind: .Primary }, pen.theme, .MeetingEnd)
+            }
+            .Ending => {}
+            _ => ui.kit.button(mut v, "start", "Start meeting", ui.kit.ButtonStyle { kind: .Primary, disabled: a.phase != .Ready && a.phase != .NeedsPermission }, pen.theme, .MeetingStart)
+        }
+        if m.status != .Live { ui.kit.button(mut v, "files", "Show files", ui.kit.ButtonStyle {}, pen.theme, .ShowFiles) }
+    }
+    if m.lines.is_empty() { return }
+    v.col("transcript", ui.Box { gap: 12.0, style: pen.group, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
+        v.text("order", if m.lines.len() > SHOWN { "Newest first. Earlier passages are in the file." } else { "Newest first" }, pen.muted)
+        for i in 0..std.num.min(m.lines.len(), SHOWN) {
+            let at = m.lines.len() - 1 - i
+            v.col_ix(at, ui.Box { gap: 2.0 }) { mut v =>
+                v.text("at", bloodvox.meeting.offset(m.lines[at].at), pen.muted)
+                v.text("text", m.lines[at].text, pen.body)
+            }
+        }
+    }
+}
