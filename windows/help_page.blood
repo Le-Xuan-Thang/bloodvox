@@ -10,8 +10,9 @@ priv fn draw_help(a: App, pen: Pen, mut v: ui.View<Msg>) {
     v.col("fix", ui.Box { style: pen.group }) { mut v =>
         draw_answer(0, "The shortcuts do nothing", "Switch on Bloodvox under Accessibility. macOS can forget this after an update.", "Open", .Accessibility, pen, mut v)
         draw_answer(1, "It hears no speech", "Switch on Bloodvox under Microphone, and check which microphone the Mac uses.", "Open", .Microphone, pen, mut v)
-        draw_answer(2, "The words do not appear", "Press ⌘V: your last dictation is on the clipboard. In Settings, try Type instead of Paste.", "", .Guide, pen, mut v)
-        draw_answer(3, "The words are wrong", "Choose the spoken language instead of detecting it.", "", .Guide, pen, mut v)
+        draw_answer(2, "A meeting does not hear this Mac", "Switch on Bloodvox under Screen & System Audio Recording, then quit and reopen it.", "Open", .MacSound, pen, mut v)
+        draw_answer(3, "The words do not appear", "Press ⌘V: your last dictation is on the clipboard. In Settings, try Type instead of Paste.", "", .Guide, pen, mut v)
+        draw_answer(4, "The words are wrong", "Choose the spoken language instead of detecting it. For words it always gets wrong, add them on the Corrections page.", "", .Guide, pen, mut v)
     }
     v.col("more", ui.Box { style: pen.group }) { mut v =>
         draw_answer(0, "Full guide", "Every feature, and how to use your own speech server.", "Open", .Guide, pen, mut v)

@@ -8,6 +8,7 @@ priv fn tab_name(t: Tab) -> (str, str) {
     match t {
         .Dictate => ("Dictation", "mic")
         .Meeting => ("Meeting", "person.2")
+        .Corrections => ("Corrections", "textformat.abc")
         .Models => ("Models", "cpu")
         .Shortcuts => ("Shortcuts", "keyboard")
         .Settings => ("Settings", "gearshape")
@@ -41,6 +42,7 @@ priv fn draw_main(a: App, mut v: ui.View<Msg>) {
             match a.tab {
                 .Dictate => draw_dictate(a, pen, mut v)
                 .Meeting => draw_meeting(a, pen, mut v)
+                .Corrections => draw_corrections(a, pen, mut v)
                 .Models => draw_models(a, pen, mut v)
                 .Shortcuts => draw_shortcuts(a, pen, mut v)
                 .Settings => draw_settings(a, pen, mut v)

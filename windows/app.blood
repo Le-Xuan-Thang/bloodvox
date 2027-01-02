@@ -4,10 +4,10 @@ namespace bloodvox.app
 
 @derive(Copy, Eq, Show) pub enum Phase { Loading, NeedsPermission, Ready, Listening, Writing }
 
-@derive(Copy, Eq, Show) pub enum Tab { Dictate, Meeting, Models, Shortcuts, Settings, Help }
-const TABS: [Tab; 6] = [.Dictate, .Meeting, .Models, .Shortcuts, .Settings, .Help]
+@derive(Copy, Eq, Show) pub enum Tab { Dictate, Meeting, Corrections, Models, Shortcuts, Settings, Help }
+const TABS: [Tab; 7] = [.Dictate, .Meeting, .Corrections, .Models, .Shortcuts, .Settings, .Help]
 
-@derive(Copy, Eq, Show) pub enum Link { Source, Guide, Report, Release, Accessibility, Microphone }
+@derive(Copy, Eq, Show) pub enum Link { Source, Guide, Report, Release, Accessibility, Microphone, MacSound }
 
 pub enum Msg {
     Tick, Closed, Quit
@@ -15,8 +15,12 @@ pub enum Msg {
     OpenLanguages, SetLanguage { choice: u64 }, SetInsert { typed: bool }, SetCopy { on: bool }, SetLive { on: bool }, SetLook { light: bool }
     Ask, CopyLast
     Change { feature: bloodvox.dictation.Feature }, KeepOld, Clear { feature: bloodvox.dictation.Feature }, ResetShortcuts
+    SetSource { source: bloodvox.ears.Source }, SetSubtitles { place: bloodvox.settings.Subtitles }, Touch { what: bloodvox.subtitles.Touch }, Carry, SetAhead { on: bool }, OpenTargets, SetTarget { choice: u64 }
     MeetingStart, MeetingPause, MeetingResume, MeetingEnd, ShowFiles
     SetEngine { own: bool }, EditUrl { change: ui.FieldChange }, EditModel { change: ui.FieldChange }, TestServer
+    EditHeard { change: ui.FieldChange }, EditMeant { change: ui.FieldChange }, AddFix, RemoveFix { ix: u64 }
+    SetCheck { on: bool }, SetBrief { on: bool }, UseClaude, EditCheckUrl { change: ui.FieldChange }, EditCheckModel { change: ui.FieldChange }, EditCheckKey { change: ui.FieldChange }, SaveKey, DropKey, TestCheck
+    Choose { ix: u64 }, CloseReview
     Download { pack: u64 }, StopDownload, Remove { pack: u64 }
     Open { link: Link }, LookForUpdate, SetUpdates { on: bool }
 }
@@ -94,6 +98,7 @@ pub fn address(link: Link) -> str {
         .Release => "https://github.com/$REPO/releases/latest"
         .Accessibility => "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
         .Microphone => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        .MacSound => "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
     }
 }
 

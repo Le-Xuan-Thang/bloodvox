@@ -1,0 +1,44 @@
+namespace bloodvox.app
+
+priv fn draw_corrections(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    draw_heading("Corrections", "Fix words that speech recognition writes wrongly.", pen, mut v)
+    draw_check(a, pen, mut v)
+    v.text("rules", "Words that are always wrong in the same way can have a fixed replacement. It works offline, and in Live text and meetings too.", pen.muted)
+    v.col("new", ui.Box { gap: 10.0, style: pen.group, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
+        v.text("wrong-label", "When it writes (put a comma between different spellings)", pen.muted)
+        ui.kit.field(mut v, "wrong", "For example: com mít, cam mít", a.wrong, pen.theme) { move c => Msg.EditHeard { change: move c } }
+        v.on_key(.Enter, ui.Mods {}, .AddFix)
+        v.text("right-label", "Write instead", pen.muted)
+        ui.kit.field(mut v, "right", "For example: commit", a.right, pen.theme) { move c => Msg.EditMeant { change: move c } }
+        v.on_key(.Enter, ui.Mods {}, .AddFix)
+        v.row("try", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "add", "Add", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, pen.theme, .AddFix)
+            v.col("grow", ui.Box {}) { mut v => v.text("note", a.fix_note, pen.muted) }
+        }
+    }
+    if !a.last.is_empty() {
+        v.col("last", ui.Box { gap: 4.0, style: pen.group, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
+            v.text("label", "Your last dictation, to see how a word was written", pen.muted)
+            v.text("text", ending(a.last, 400), pen.body)
+        }
+    }
+    if a.corrections.is_empty() { return }
+    v.col("list", ui.Box { style: pen.group }) { mut v =>
+        for i in 0..a.corrections.len() {
+            let r = a.corrections[i]
+            let kept = r.learned && bloodvox.corrections.key(r.meant) == r.heard
+            draw_row(i, if kept { r.heard.clone() } else { "${r.heard}  →  ${r.meant}" }, if kept { "Learned: you kept this as it was heard" } else if r.learned { "Learned: a hint for the language model" } else { "" }, pen, mut v) { mut v =>
+                ui.kit.button(mut v, "remove", "Remove", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, pen.theme, .RemoveFix(i))
+            }
+        }
+    }
+}
+
+priv fn draw_check(a: App, pen: Pen, mut v: ui.View<Msg>) {
+    v.col("check", ui.Box { style: pen.group }) { mut v =>
+        draw_row(0, "Check with a language model", if a.check { "The text of each dictation goes to your language model. The sound does not." } else { "Finds misheard words from the context, fixes the sure ones and marks the others." }, pen, mut v) { mut v =>
+            ui.kit.segments(mut v, "pick", ["Off", "On"], if a.check { 1 } else { 0 }, 130.0, pen.theme) { i => Msg.SetCheck(i == 1) }
+        }
+        if a.check { draw_model_link(1, a, pen, mut v) }
+    }
+}
