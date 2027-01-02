@@ -3,6 +3,7 @@ namespace bloodvox.mac
 @repr(transparent) @derive(Copy) pub struct Ref { priv raw: u64 }
 @repr(transparent) @derive(Copy) pub struct Class { priv raw: u64 }
 
+@repr(C) @derive(Copy) pub struct Point { x: f64, y: f64 }
 @repr(C) @derive(Copy) pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
 
 @repr(C) @derive(Copy) pub struct Format {
@@ -38,6 +39,10 @@ pub extern service Sys {
 
     fn main_display() -> u32 = "CGMainDisplayID"
     fn display_bounds(display: u32) -> Rect = "CGDisplayBounds"
+    fn displays_at(x: f64, y: f64, most: u32, displays: u64, mut count: u32) -> i32 = "CGGetDisplaysWithPoint"
+    fn event_now(source: u64) -> Option<Ref> = "CGEventCreate"
+    fn event_location(event: Ref) -> Point = "CGEventGetLocation"
+    fn button_down(state: i32, button: u32) -> bool = "CGEventSourceButtonState"
 
     fn trusted() -> bool = "AXIsProcessTrusted"
     fn trusted_with(options: Ref) -> bool = "AXIsProcessTrustedWithOptions"
@@ -122,6 +127,14 @@ pub extern service Sys {
     @objc("activateIgnoringOtherApps:") fn activate(app: Ref, force: bool)
     @objc("isActive") fn is_active(app: Ref) -> bool
 
+    @objc_class("NSCursor") fn cursor_class() -> Class
+    @objc("arrowCursor") fn arrow(c: Class) -> Ref
+    @objc("openHandCursor") fn open_hand(c: Class) -> Ref
+    @objc("closedHandCursor") fn closed_hand(c: Class) -> Ref
+    @objc("frameResizeCursorFromPosition:inDirections:") fn resize_cursor(c: Class, position: u64, directions: u64) -> Ref
+    @objc("set") fn cursor_set(cursor: Ref)
+    fn connection() -> i32 = "CGSMainConnectionID"
+    fn connection_set(from: i32, to: i32, name: Ref, value: Ref) -> i32 = "CGSSetConnectionProperty"
 
     @c_symbol("bloodvox_on_menu") fn on_menu_symbol() -> std.ffi.CFn<fn(u64, u64, Ref) -> ()>
     @c_symbol("bloodvox_on_key") fn on_key_symbol() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>
@@ -202,6 +215,35 @@ pub fn in_dock(shown: bool) needs { Sys } {
 }
 
 pub fn is_active() -> bool needs { Sys } { Sys.is_active(Sys.app(Sys.app_class())) }
+
+pub fn pointer() -> Option<Point> needs { Sys } {
+    let .Some(event) = Sys.event_now(0) else { return .None }
+    defer Sys.cf_release(event)
+    .Some(Sys.event_location(event))
+}
+
+pub fn is_on_a_display(p: Point) -> bool needs { Sys } {
+    let count: u32 = 0
+    Sys.displays_at(p.x, p.y, 0, 0, mut count) == 0 && count > 0
+}
+
+@derive(Copy, Eq) pub enum Hand { Arrow, Open, Closed,
+    Resize { x: i32, y: i32 } }
+
+pub fn allow_hands() needs { Sys } {
+    let .Some(name) = string("SetsCursorInBackground") else { return }
+    defer Sys.cf_release(name)
+    let .Some(yes) = plist("<true/>") else { return }
+    defer Sys.cf_release(yes)
+    let c = Sys.connection()
+    let _ = Sys.connection_set(c, c, name, yes)
+}
+
+pub fn point_with(hand: Hand) needs { Sys } {
+    let c = Sys.cursor_class()
+    Sys.cursor_set(match hand { .Arrow => Sys.arrow(c), .Open => Sys.open_hand(c), .Closed => Sys.closed_hand(c),
+        .Resize { x, y } => Sys.resize_cursor(c, (if y < 0 { 1 } else if y > 0 { 4 } else { 0 }) + (if x < 0 { 2 } else if x > 0 { 8 } else { 0 }), 3) })
+}
 
 priv fn attribute(element: Ref, name: str) -> Option<Ref> needs { Sys } {
     let .Some(key) = string(name) else { return .None }
