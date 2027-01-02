@@ -1,0 +1,8 @@
+name = "bloodvox"
+unit = ["sh scripts/staging/blood.sh check --all-errors", "sh scripts/staging/blood.sh test"]
+
+[[check]]
+code = "LONG-1"
+name = "the engine hears a dictation past two minutes to its last sentence"
+cmd = "sh scripts/staging/long-speech.sh"
+timeout = 300
