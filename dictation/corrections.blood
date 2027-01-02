@@ -1,0 +1,140 @@
+namespace bloodvox.corrections
+
+pub struct Rule { heard: str, meant: str, learned: bool = false }
+
+pub const MOST: u64 = 300
+
+pub fn add(mut rules: Vec<Rule>, heard: str, meant: str) -> str {
+    let right = spaced(meant)
+    if right.is_empty() { return "Fill in both fields." }
+    let added = false
+    for part in heard.split(",") {
+        let wrong = key(part)
+        if wrong.is_empty() { continue }
+        let kept: Vec<Rule> = [Rule { heard: wrong.clone(), meant: right.clone() }]
+        for r in rules { if r.heard != wrong { kept.push(r.clone()) } }
+        if kept.len() > MOST { return "There is room for $MOST corrections. Remove one first." }
+        rules = move kept
+        added = true
+    }
+    if added { "" } else { "Fill in both fields." }
+}
+
+pub fn learn(mut rules: Vec<Rule>, heard: str, meant: str) {
+    let wrong = key(heard)
+    let right = spaced(meant)
+    if wrong.is_empty() || right.is_empty() { return }
+    let kept: Vec<Rule> = [Rule { heard: wrong.clone(), meant: move right, learned: true }]
+    for r in rules {
+        if r.heard == wrong { if !r.learned { return }; continue }
+        kept.push(r.clone())
+    }
+    if kept.len() > MOST {
+        let i = kept.len() - 1
+        while i > 0 && !kept[i].learned { i -= 1 }
+        if i == 0 { return }
+        let _ = kept.remove(i) catch { _ => return }
+    }
+    rules = move kept
+}
+
+pub fn fix(text: str, rules: [Rule]) -> str {
+    if rules.is_empty() || text.is_empty() { return text.clone() }
+    let wanted: Vec<Vec<str>> = []
+    for r in rules { wanted.push(if r.learned { [] } else { r.heard.split(" ") }) }
+    let words = text.split(" ")
+    let plain: Vec<str> = []
+    for w in words { let (from, to) = core(w); plain.push(w[from..to].lower()) }
+    let out = ""
+    let i: u64 = 0
+    while i < words.len() {
+        if i > 0 { out.push(" ") }
+        let best: Option<u64> = .None
+        let most: u64 = 0
+        for r in 0..wanted.len() {
+            if wanted[r].len() > most && fits(words, plain, i, wanted[r]) { best = .Some(r); most = wanted[r].len() }
+        }
+        let .Some(r) = best else { out.push(words[i]); i += 1; continue }
+        let last = words[i + most - 1]
+        let (from, _) = core(words[i])
+        let (_, to) = core(last)
+        out.push(words[i][0..from])
+        out.push(rules[r].meant)
+        out.push(last[to..last.len()])
+        i += most
+    }
+    move out
+}
+
+priv fn fits(words: [str], plain: [str], at: u64, want: [str]) -> bool {
+    if at + want.len() > words.len() { return false }
+    for k in 0..want.len() {
+        if plain[at + k] != want[k] { return false }
+        let (from, to) = core(words[at + k])
+        if (k > 0 && from > 0) || (k + 1 < want.len() && to < words[at + k].len()) { return false }
+    }
+    true
+}
+
+pub fn core(word: str) -> (u64, u64) {
+    let from: u64 = 0
+    let to = word.len()
+    while from < to && is_mark(word.byte(from)) { from += 1 }
+    while to > from && is_mark(word.byte(to - 1)) { to -= 1 }
+    (from, to)
+}
+priv fn is_mark(b: u8) -> bool { b == 44 || b == 46 || b == 33 || b == 63 || b == 58 || b == 59 || b == 34 || b == 39 || b == 40 || b == 41 }
+
+priv fn spaced(text: str) -> str {
+    let out = ""
+    for w in text.trim().split(" ") {
+        if w.trim().is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(w.trim())
+    }
+    move out
+}
+
+pub fn key(text: str) -> str {
+    let t = spaced(text)
+    let (from, to) = core(t)
+    spaced(t[from..to]).lower()
+}
+
+test "whole words are corrected and marks stay" {
+    let r: Vec<Rule> = []
+    assert add(mut r, "com mít, Cam mít", " commit ") == ""
+    assert add(mut r, "đíp loi", "deploy") == ""
+    assert r.len() == 3
+    assert fix("Tôi com mít code, rồi Đíp Loi.", r) == "Tôi commit code, rồi deploy."
+    assert fix("(Cam mít) \"com mít\"", r) == "(commit) \"commit\""
+    assert fix("com mítt com, mít com", r) == "com mítt com, mít com"
+    assert fix("", r) == "" && fix("com mít", []) == "com mít"
+}
+
+test "the longest rule wins and results are not corrected again" {
+    let r: Vec<Rule> = []
+    let _ = add(mut r, "pun", "pull")
+    let _ = add(mut r, "pun ri quét", "pull request")
+    let _ = add(mut r, "pull", "wrong")
+    assert fix("mở pun ri quét và pun", r) == "mở pull request và pull"
+}
+
+test "a spelling has one meaning, and empty ones are refused" {
+    let r: Vec<Rule> = []
+    let _ = add(mut r, "gít", "git")
+    assert add(mut r, " GÍT. ", "Git") == ""
+    assert r.len() == 1 && r[0].heard == "gít" && r[0].meant == "Git"
+    assert add(mut r, " , ", "x") != "" && add(mut r, "x", "  ") != "" && r.len() == 1
+}
+
+test "learned words are hints, and give way to rules" {
+    let r: Vec<Rule> = []
+    learn(mut r, "Tú,", "push")
+    assert r.len() == 1 && r[0].heard == "tú" && fix("Tú đi", r) == "Tú đi"
+    assert add(mut r, "tú", "push") == "" && r.len() == 1 && !r[0].learned
+    learn(mut r, "tú", "tú")
+    assert r.len() == 1 && r[0].meant == "push"
+    for i in 0..MOST + 5 { learn(mut r, "từ $i", "x") }
+    assert r.len() == MOST && r[MOST - 1].heard == "tú" && r[0].heard == "từ ${MOST + 4}"
+}
