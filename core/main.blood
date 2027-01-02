@@ -9,69 +9,6 @@ priv fn models_dir() -> str needs { std.sys.Env, bloodvox.mac.Sys } {
     "models"
 }
 
-priv fn meetings_dir() -> str needs { std.sys.Env } { "${bloodvox.settings.folder() ?? "."}/meetings" }
-
-priv fn flip_meeting(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    match s.app.meeting.status {
-        .Live => end_meeting(mut s, jobs)
-        .Paused => end_meeting(mut s, jobs)
-        .Ending => {}
-        _ => start_meeting(mut s)
-    }
-}
-
-priv fn start_meeting(mut s: State) needs { bloodvox.mac.Sys, std.sys.Clock } {
-    if s.app.meeting.is_open() || !s.loaded || s.app.phase == .Listening || s.app.phase == .Writing { return }
-    s.app.tab = .Meeting
-    s.app.problem = ""
-    if !s.mic.start() { s.app.problem = NO_MICROPHONE; return }
-    s.cutter = bloodvox.meeting.Segmenter.new()
-    s.app.meeting = bloodvox.meeting.Meeting { status: .Live, name: bloodvox.meeting.file_name(std.sys.Clock.wall()) }
-    s.keys.cancel_recording()
-    s.app.recording = .None
-    s.keys.set_meeting(true)
-}
-
-priv fn hear(mut s: State, pcm: [f32], jobs: std.sync.Channel<Work>) {
-    for p in s.cutter.push(pcm) { send(mut s, p, jobs) }
-    s.app.meeting.heard = s.cutter.heard()
-}
-
-priv fn send(mut s: State, p: bloodvox.meeting.Passage, jobs: std.sync.Channel<Work>) {
-    if jobs.try_send(.Once(s.job(p.pcm.clone(), .Passage(p.at)))) is .Ok(_) { s.app.meeting.waiting += 1; return }
-    s.app.problem = "The speech model is not running. This passage was lost."
-}
-
-priv fn stop_hearing(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys } {
-    hear(mut s, s.mic.finish(), jobs)
-    if s.cutter.flush() is .Some(p) { send(mut s, p, jobs) }
-    s.app.meeting.heard = s.cutter.heard()
-}
-
-priv fn end_meeting(mut s: State, jobs: std.sync.Channel<Work>) needs { bloodvox.mac.Sys } {
-    if s.app.meeting.status == .Live { stop_hearing(mut s, jobs) }
-    s.app.meeting.status = .Ending
-    finish_meeting(mut s)
-}
-
-priv fn finish_meeting(mut s: State) {
-    if s.app.meeting.status != .Ending || s.app.meeting.waiting > 0 { return }
-    s.app.meeting.status = .Ended
-    s.keys.set_meeting(false)
-}
-
-priv fn note(mut s: State, at: u64, text: str) needs { std.sys.Env, std.sys.Fs } {
-    s.app.meeting.waiting -= 1
-    if s.app.meeting.add(at, text) {
-        let dir = meetings_dir()
-        try {
-            std.sys.Fs.make_dir_all(dir)?
-            std.sys.write_text("$dir/${s.app.meeting.name}.txt", s.app.meeting.text())?
-        } catch { _ => s.app.problem = "Could not save the transcript to $dir" }
-    }
-    finish_meeting(mut s)
-}
-
 priv fn show_files() needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let dir = meetings_dir()
     std.sys.Fs.make_dir_all(dir)?
